@@ -109,6 +109,7 @@ export const DossierView: React.FC<DossierViewProps> = ({
             >
               <FolderIcon
                 icon={folder.icon}
+                iconImageUrl={folder.iconImageUrl}
                 className="w-3.5 h-3.5"
                 style={{ color: folder.color }}
               />
@@ -188,6 +189,7 @@ export const DossierView: React.FC<DossierViewProps> = ({
                           >
                             <FolderIcon
                               icon={folder?.icon ?? 'folder'}
+                              iconImageUrl={folder?.iconImageUrl}
                               className="w-3 h-3"
                             />
                             {folder?.name ?? tag.category}

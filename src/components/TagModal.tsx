@@ -128,6 +128,7 @@ export const TagModal: React.FC<TagModalProps> = ({
               ) : (
                 <FolderIcon
                   icon={selectedFolder?.icon ?? 'folder'}
+                  iconImageUrl={selectedFolder?.iconImageUrl}
                   className="w-6 h-6"
                   style={{ color }}
                 />
@@ -208,6 +209,7 @@ export const TagModal: React.FC<TagModalProps> = ({
                   >
                     <FolderIcon
                       icon={f.icon}
+                      iconImageUrl={f.iconImageUrl}
                       className="w-3.5 h-3.5 shrink-0"
                       style={{ color: f.color }}
                     />

@@ -12,6 +12,7 @@ import {
   Settings,
   Share2,
   UserCheck,
+  UserCog,
   Users,
   X,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import { createBlankWorld, createDemoWorld } from './data/demoWorld';
 import {
   CAMPAIGN_ROLE_META,
   type CampaignPlayer,
+  type CharacterSheet,
   type FilterMatchMode,
   type LoreFolder,
   type PublicShareSettings,
@@ -44,10 +46,12 @@ import {
   canRenameFolder,
   canSwitchSession,
   getEditableFoldersForCurrentUser,
+  isDmOrCoDm,
   readInitialSessionFromUrl,
   resolvePermissionContext,
 } from './utils/permissions';
 import { loadWorldFromStorage, saveWorldToStorage } from './utils/storage';
+import { CharactersPage } from './components/CharactersPage';
 import { ChronicleView } from './components/ChronicleView';
 import { DossierView } from './components/DossierView';
 import { EventDrawer } from './components/EventDrawer';
@@ -125,11 +129,16 @@ export default function App() {
     [world, session]
   );
 
+  const userCanManageCharacters = isDmOrCoDm(permissions);
+
   useEffect(() => {
     if (viewMode === 'map' && !permissions.allowMapView) {
       setViewMode('chronicle');
     }
-  }, [viewMode, permissions.allowMapView]);
+    if (viewMode === 'characters' && !userCanManageCharacters) {
+      setViewMode('chronicle');
+    }
+  }, [viewMode, permissions.allowMapView, userCanManageCharacters]);
 
   const tagMap = useMemo(() => new Map(world.tags.map((t) => [t.id, t])), [world.tags]);
   const folderMap = useMemo(
@@ -401,6 +410,47 @@ export default function App() {
     }));
   };
 
+  const handleSaveCharacter = (saved: CharacterSheet) => {
+    if (!userCanManageCharacters) return;
+    setWorld((prev) => {
+      const exists = prev.characters.some((c) => c.id === saved.id);
+      return {
+        ...prev,
+        characters: exists
+          ? prev.characters.map((c) => (c.id === saved.id ? saved : c))
+          : [...prev.characters, saved],
+        updatedAt: new Date().toISOString(),
+      };
+    });
+    notify(`Saved character "${saved.name}"`);
+  };
+
+  const handleDeleteCharacter = (characterId: string) => {
+    if (!userCanManageCharacters) return;
+    setWorld((prev) => ({
+      ...prev,
+      characters: prev.characters.filter((c) => c.id !== characterId),
+      updatedAt: new Date().toISOString(),
+    }));
+    notify('Character deleted');
+  };
+
+  const handleDuplicateCharacter = (char: CharacterSheet) => {
+    if (!userCanManageCharacters) return;
+    const copy: CharacterSheet = {
+      ...char,
+      id: `char-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      name: `${char.name} (Copy)`,
+      statBlock: char.statBlock ? { ...char.statBlock } : undefined,
+    };
+    setWorld((prev) => ({
+      ...prev,
+      characters: [...prev.characters, copy],
+      updatedAt: new Date().toISOString(),
+    }));
+    notify(`Duplicated "${char.name}"`);
+  };
+
   const handleSaveEvent = (saved: TimelineEvent) => {
     setWorld((prev) => {
       const exists = prev.events.some((e) => e.id === saved.id);
@@ -606,6 +656,12 @@ export default function App() {
                 enabled: permissions.allowMapView,
               },
               { id: 'dossier', label: 'Dossiers', icon: Users, enabled: true },
+              {
+                id: 'characters',
+                label: 'DM NPCs',
+                icon: UserCog,
+                enabled: userCanManageCharacters,
+              },
             ] as const
           )
             .filter((item) => item.enabled)
@@ -865,7 +921,10 @@ export default function App() {
           </div>
 
           {/* Story Focus Banner */}
-          {viewMode !== 'dossier' && viewMode !== 'map' && focusAnalytics && (
+          {viewMode !== 'dossier' &&
+            viewMode !== 'map' &&
+            viewMode !== 'characters' &&
+            focusAnalytics && (
             <div className={viewMode === 'chronicle' ? 'max-w-4xl mx-auto' : 'max-w-6xl mx-auto'}>
               <StoryFocusBanner
                 analytics={focusAnalytics}
@@ -944,6 +1003,16 @@ export default function App() {
               onExportTagArc={(tagId) =>
                 setExportState({ open: true, overrideTagId: tagId })
               }
+            />
+          )}
+
+          {viewMode === 'characters' && userCanManageCharacters && (
+            <CharactersPage
+              world={world}
+              onSaveCharacter={handleSaveCharacter}
+              onDeleteCharacter={handleDeleteCharacter}
+              onDuplicateCharacter={handleDuplicateCharacter}
+              onFocusLinkedTag={handleFocusTagStory}
             />
           )}
         </main>

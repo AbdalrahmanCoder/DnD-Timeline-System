@@ -4,6 +4,7 @@ import {
   DEFAULT_ROLE_PERMISSIONS,
   type CampaignPlayer,
   type CampaignRole,
+  type CharacterSheet,
   type LockedViewerSnapshot,
   type LoreFolder,
   type MapEdge,
@@ -16,6 +17,13 @@ import {
 import { createDemoWorld } from '../data/demoWorld';
 
 const STORAGE_KEY = 'otto.chronicle.world.v1';
+
+const RETIRED_DEFAULT_FOLDERS: Record<string, string> = {
+  'folder-character': 'Characters',
+  'folder-region': 'Regions & Kingdoms',
+  'folder-faction': 'Factions & Orders',
+  'folder-theme': 'Wars, Arcs & Relics',
+};
 
 interface LegacyAccessControl {
   lockedToPlayerMode?: boolean;
@@ -45,10 +53,6 @@ function normalizePlayer(raw: Partial<CampaignPlayer>, idx: number): CampaignPla
   };
 }
 
-/**
- * Ensures older saved worlds or `.otto.json` files migrate seamlessly into the
- * website-ready Member Roles, Public Share Settings, and Unified Tag Folder schema.
- */
 export function normalizeWorldProject(
   raw: Partial<WorldProject> & { accessControl?: LegacyAccessControl }
 ): WorldProject {
@@ -62,36 +66,51 @@ export function normalizeWorldProject(
       (f) => typeof f.semanticKind === 'string' && typeof f.icon === 'string'
     );
 
-  const folders: LoreFolder[] = hasTagFolders
-    ? rawFolders
-    : isDemoId
-      ? demo.folders
-      : createDefaultTagFolders();
+  const rawTags = Array.isArray(raw.tags) ? raw.tags : [];
+
+  let folders: LoreFolder[];
+  if (hasTagFolders) {
+    // Rename "Master World Scope" -> "Main Plot" and drop unused retired default folders
+    const usedFolderIds = new Set(rawTags.map((t) => t.folderId).filter(Boolean));
+    folders = rawFolders
+      .map((f) =>
+        f.id === DEFAULT_FOLDER_IDS.major && f.name === 'Master World Scope'
+          ? { ...f, name: 'Main Plot', isSystemMajor: true }
+          : f
+      )
+      .filter((f) => {
+        const retiredDefaultName = RETIRED_DEFAULT_FOLDERS[f.id];
+        if (!retiredDefaultName) return true;
+        // Remove retired default folder if untouched & empty (keep if user placed tags inside or renamed it)
+        return usedFolderIds.has(f.id) || f.name !== retiredDefaultName;
+      });
+
+    if (folders.length === 0) {
+      folders = createDefaultTagFolders();
+    }
+  } else {
+    folders = createDefaultTagFolders();
+  }
 
   const folderIdSet = new Set(folders.map((f) => f.id));
-  const fallbackFolderForCategory = (cat: Tag['category']): string => {
-    const byId = DEFAULT_FOLDER_IDS[cat];
-    if (folderIdSet.has(byId)) return byId;
-    const byKind = folders.find((f) => f.semanticKind === cat);
-    if (byKind) return byKind.id;
-    return folders[0]?.id ?? DEFAULT_FOLDER_IDS.theme;
-  };
+  const fallbackFolderId =
+    folders.find((f) => f.id === DEFAULT_FOLDER_IDS.major)?.id ?? folders[0].id;
 
-  const tags: Tag[] = (Array.isArray(raw.tags) ? raw.tags : []).map((t) => {
-    const validFolderId =
-      t.folderId && folderIdSet.has(t.folderId)
-        ? t.folderId
-        : fallbackFolderForCategory(t.category ?? 'theme');
-    return {
-      ...t,
-      folderId: validFolderId,
-    };
-  });
+  const tags: Tag[] = rawTags.map((t) => ({
+    ...t,
+    folderId: t.folderId && folderIdSet.has(t.folderId) ? t.folderId : fallbackFolderId,
+  }));
 
   const players: CampaignPlayer[] = Array.isArray(raw.players)
     ? raw.players.map((p, idx) => normalizePlayer(p, idx))
     : isDemoId
       ? demo.players
+      : [];
+
+  const characters: CharacterSheet[] = Array.isArray(raw.characters)
+    ? raw.characters
+    : isDemoId
+      ? demo.characters
       : [];
 
   const worldName = raw.name ?? 'Untitled Realm';
@@ -115,7 +134,6 @@ export function normalizeWorldProject(
           defaultInviteRole: 'player',
         };
 
-  // Migrate legacy `accessControl` snapshot if loading an older player-locked `.otto.json`
   let lockedSnapshot: LockedViewerSnapshot | undefined = raw.lockedSnapshot;
   if (!lockedSnapshot && raw.accessControl?.lockedToPlayerMode) {
     const legacy = raw.accessControl;
@@ -148,6 +166,7 @@ export function normalizeWorldProject(
     events: Array.isArray(raw.events) ? raw.events : [],
     players,
     folders,
+    characters,
     shareSettings,
     mapConfig:
       raw.mapConfig && Array.isArray(raw.mapConfig.nodes)
@@ -310,6 +329,18 @@ export function mergeWorldProjects(
     addedEvents++;
   }
 
+  const existingCharIds = new Set(current.characters.map((c) => c.id));
+  const characters: CharacterSheet[] = [...current.characters];
+  for (const incChar of incoming.characters) {
+    if (existingCharIds.has(incChar.id)) continue;
+    characters.push({
+      ...incChar,
+      linkedTagId: incChar.linkedTagId
+        ? tagIdMap.get(incChar.linkedTagId) ?? incChar.linkedTagId
+        : undefined,
+    });
+  }
+
   const existingNodeIds = new Set(current.mapConfig.nodes.map((n) => n.id));
   const nodes: MapNode[] = [...current.mapConfig.nodes];
   for (const incNode of incoming.mapConfig.nodes) {
@@ -339,6 +370,7 @@ export function mergeWorldProjects(
       folders,
       tags,
       events,
+      characters,
       mapConfig: {
         ...current.mapConfig,
         mapImageUrl: current.mapConfig.mapImageUrl ?? incoming.mapConfig.mapImageUrl,

@@ -38,13 +38,24 @@ export function CategoryIcon({
 
 export function FolderIcon({
   icon,
+  iconImageUrl,
   className = 'w-3.5 h-3.5',
   style,
 }: {
   icon: FolderIconKind;
+  iconImageUrl?: string;
   className?: string;
   style?: React.CSSProperties;
 }) {
+  if (iconImageUrl) {
+    return (
+      <img
+        src={iconImageUrl}
+        alt=""
+        className={`${className} object-contain rounded-xs shrink-0`}
+      />
+    );
+  }
   switch (icon) {
     case 'crown':
       return <Crown className={className} style={style} />;

@@ -15,38 +15,28 @@ export type FolderIconKind =
 export interface Tag {
   id: string;
   name: string;
-  /** Which folder (e.g. Characters, Regions & Kingdoms, or custom DM folder) this tag belongs to */
   folderId: string;
-  /** Semantic kind inherited from folder for icons/defaults */
   category: TagCategory;
   color: string;
   description: string;
   parentTagId?: string;
   isSystemMajor?: boolean;
-  /** Optional portrait, heraldry, or emblem image (Data URL or URL) */
   imageUrl?: string;
 }
 
-/** Website membership roles inside a campaign world */
 export type CampaignRole = 'co_dm' | 'player' | 'viewer';
 
 export interface MemberPermissions {
-  /** Can view DM-only secrets, hidden folders, and secret map nodes (typically Co-DM only) */
   canViewDmSecrets: boolean;
-  /** Can rename folders they own or folders set to "All Players" */
   canRenamePermittedFolders: boolean;
-  /** Can create/edit tags & public events inside folders assigned to them as owner */
   canContributeOwnedFolders: boolean;
-  /** Can open and explore the interactive Node Map */
   canViewMap: boolean;
-  /** Can export text/PNG/HTML handouts */
   canExportHandouts: boolean;
 }
 
 export interface CampaignPlayer {
   id: string;
   name: string;
-  /** Optional username, Discord handle, or email for future website auth/invites */
   handle?: string;
   color: string;
   role: CampaignRole;
@@ -55,17 +45,11 @@ export interface CampaignPlayer {
 }
 
 export interface PublicShareSettings {
-  /** Whether anyone with the world URL can view the public chronicle */
   enabled: boolean;
-  /** URL-friendly world slug for the upcoming website (e.g., "the-shattered-marches") */
   slug: string;
-  /** Whether public link visitors can explore the interactive Node Map */
   allowMapView: boolean;
-  /** Whether public link visitors can export handouts (Plain Text, Discord, PNG) */
   allowExports: boolean;
-  /** Whether public link visitors can rename "All Players" unlocked folders (default false) */
   allowPublicFolderRename: boolean;
-  /** Optional default role when sending a campaign invite link */
   defaultInviteRole: CampaignRole;
 }
 
@@ -76,21 +60,16 @@ export interface LoreFolder {
   name: string;
   color: string;
   icon: FolderIconKind;
+  /** Optional custom uploaded icon image for this folder */
+  iconImageUrl?: string;
   semanticKind: TagCategory;
   description?: string;
-  /** Campaign member assigned as the owner of this folder (managed by DM) */
   ownerPlayerId?: string;
-  /** Who is allowed to rename this folder on the website */
   renameAccess: FolderRenameAccess;
-  /** Whether players/visitors can see this folder (and its tags) or if it is DM-secret */
   visibility: 'public' | 'dm_secret';
   isSystemMajor?: boolean;
 }
 
-/**
- * Snapshot restriction metadata embedded into exported `.otto.json` files
- * or locked share preview links so they mirror website member/visitor restrictions.
- */
 export interface LockedViewerSnapshot {
   actorType: 'member' | 'public_link';
   memberId?: string;
@@ -99,16 +78,45 @@ export interface LockedViewerSnapshot {
   permissions: MemberPermissions;
 }
 
-/**
- * Current viewer session inside the web app.
- * In the local prototype the DM can switch sessions freely to preview any member or public link;
- * once connected to website auth, this is populated directly from the signed-in user session.
- */
 export interface ViewerSession {
   actorType: 'dm' | 'member' | 'public_link';
   memberId?: string;
-  /** True when opened from a locked share URL (?share=...) or locked exported snapshot */
   isLockedSession?: boolean;
+}
+
+export interface CharacterStatBlock {
+  armorClass: string;
+  hitPoints: string;
+  speed: string;
+  challengeRating?: string;
+  str: number;
+  dex: number;
+  con: number;
+  int: number;
+  wis: number;
+  cha: number;
+  savingThrows?: string;
+  skills?: string;
+  senses?: string;
+  languages?: string;
+  traits?: string;
+  actions?: string;
+  reactions?: string;
+}
+
+export interface CharacterSheet {
+  id: string;
+  name: string;
+  title?: string;
+  kind: 'npc' | 'pc' | 'monster';
+  raceOrType?: string;
+  affiliation?: string;
+  imageUrl?: string;
+  description: string;
+  dmNotes?: string;
+  linkedTagId?: string;
+  includeStatBlock: boolean;
+  statBlock?: CharacterStatBlock;
 }
 
 export type MapNodePresetIcon =
@@ -203,22 +211,76 @@ export interface WorldProject {
   calendar: CustomCalendar;
   tags: Tag[];
   events: TimelineEvent[];
-  /** Website campaign members (Co-DMs, Players, Viewers) and their per-user permissions */
   players: CampaignPlayer[];
-  /** Unified tag folders with DM-assigned player owners and rename policies */
   folders: LoreFolder[];
-  /** Website public link & invite sharing policy */
+  /** DM-only NPC & Character sheets (with optional stat blocks) */
+  characters: CharacterSheet[];
   shareSettings: PublicShareSettings;
   mapConfig: WorldMapConfig;
-  /** Present only when this project was exported as a locked player/visitor snapshot */
   lockedSnapshot?: LockedViewerSnapshot;
   discordWebhookUrl?: string;
   updatedAt: string;
 }
 
-export type ViewMode = 'chronicle' | 'swimlanes' | 'dossier' | 'map';
+export type ViewMode = 'chronicle' | 'swimlanes' | 'dossier' | 'map' | 'characters';
 export type FilterMatchMode = 'AND' | 'OR';
-export type HandoutTheme = 'obsidian' | 'parchment' | 'starlight';
+export type HandoutTheme = 'obsidian' | 'parchment' | 'starlight' | 'custom';
+export type ExportHeadingFont = 'serif' | 'sans' | 'mono';
+
+export interface ExportThemePalette {
+  label: string;
+  bg: string;
+  panelBg: string;
+  cardBg: string;
+  border: string;
+  titleColor: string;
+  textColor: string;
+  mutedColor: string;
+  accent: string;
+  headingFont: ExportHeadingFont;
+}
+
+export const PRESET_EXPORT_THEMES: Record<
+  Exclude<HandoutTheme, 'custom'>,
+  ExportThemePalette
+> = {
+  obsidian: {
+    label: 'Obsidian Grimoire',
+    bg: '#0c0f16',
+    panelBg: '#121722',
+    cardBg: '#151b28',
+    border: '#2b354b',
+    titleColor: '#f7efd8',
+    textColor: '#d7deeb',
+    mutedColor: '#8d99b0',
+    accent: '#d4a853',
+    headingFont: 'serif',
+  },
+  parchment: {
+    label: 'Aged Parchment',
+    bg: '#f4ecd8',
+    panelBg: '#ece0c4',
+    cardBg: '#fbf6e8',
+    border: '#d6c39c',
+    titleColor: '#2c1f12',
+    textColor: '#3d2e1e',
+    mutedColor: '#755e43',
+    accent: '#9a3412',
+    headingFont: 'serif',
+  },
+  starlight: {
+    label: 'Starlight Atlas',
+    bg: '#070b18',
+    panelBg: '#0d1429',
+    cardBg: '#101933',
+    border: '#253863',
+    titleColor: '#e8f4ff',
+    textColor: '#c9dcf5',
+    mutedColor: '#839ec7',
+    accent: '#38bdf8',
+    headingFont: 'sans',
+  },
+};
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<CampaignRole, MemberPermissions> = {
   co_dm: {
@@ -253,7 +315,7 @@ export const CAMPAIGN_ROLE_META: Record<
     shortLabel: 'Co-DM',
     color: '#d4a853',
     description:
-      'Can edit events, tags, folders, and the node map, and optionally view DM secrets.',
+      'Can edit events, tags, folders, NPC sheets, and the node map, and optionally view DM secrets.',
   },
   player: {
     label: 'Campaign Player',
@@ -271,68 +333,46 @@ export const CAMPAIGN_ROLE_META: Record<
   },
 };
 
-export const DEFAULT_FOLDER_IDS: Record<TagCategory, string> = {
+export const DEFAULT_FOLDER_IDS = {
   major: 'folder-major',
-  character: 'folder-character',
-  region: 'folder-region',
-  faction: 'folder-faction',
-  theme: 'folder-theme',
-};
+} as const;
 
 export function createDefaultTagFolders(): LoreFolder[] {
   return [
     {
       id: DEFAULT_FOLDER_IDS.major,
-      name: 'Master World Scope',
+      name: 'Main Plot',
       color: '#d4a853',
       icon: 'crown',
       semanticKind: 'major',
-      description: 'World-defining eras, wars, treaties, and planetary milestones.',
+      description: 'Main plot events, eras, wars, treaties, and world-defining milestones.',
       renameAccess: 'dm_only',
       visibility: 'public',
       isSystemMajor: true,
     },
-    {
-      id: DEFAULT_FOLDER_IDS.character,
-      name: 'Characters',
-      color: '#60a5fa',
-      icon: 'user',
-      semanticKind: 'character',
-      description: 'Track people across decades, battles, and story arcs.',
-      renameAccess: 'dm_only',
-      visibility: 'public',
-    },
-    {
-      id: DEFAULT_FOLDER_IDS.region,
-      name: 'Regions & Kingdoms',
-      color: '#f59e0b',
-      icon: 'map_pin',
-      semanticKind: 'region',
-      description: 'Countries, provinces, cities, and branching regional lore.',
-      renameAccess: 'dm_only',
-      visibility: 'public',
-    },
-    {
-      id: DEFAULT_FOLDER_IDS.faction,
-      name: 'Factions & Orders',
-      color: '#a78bfa',
-      icon: 'shield',
-      semanticKind: 'faction',
-      description: 'Regiments, guilds, cults, and noble houses.',
-      renameAccess: 'dm_only',
-      visibility: 'public',
-    },
-    {
-      id: DEFAULT_FOLDER_IDS.theme,
-      name: 'Wars, Arcs & Relics',
-      color: '#34d399',
-      icon: 'sparkles',
-      semanticKind: 'theme',
-      description: 'Conflicts, quests, artifacts, and thematic threads.',
-      renameAccess: 'dm_only',
-      visibility: 'public',
-    },
   ];
+}
+
+export function createDefaultStatBlock(): CharacterStatBlock {
+  return {
+    armorClass: '15 (Breastplate)',
+    hitPoints: '52 (8d8 + 16)',
+    speed: '30 ft.',
+    challengeRating: '3 (700 XP)',
+    str: 14,
+    dex: 12,
+    con: 14,
+    int: 12,
+    wis: 11,
+    cha: 14,
+    savingThrows: 'Str +4, Wis +2',
+    skills: 'History +3, Persuasion +4',
+    senses: 'Passive Perception 10',
+    languages: 'Common',
+    traits: '',
+    actions: '',
+    reactions: '',
+  };
 }
 
 export const TAG_CATEGORY_META: Record<
@@ -340,10 +380,10 @@ export const TAG_CATEGORY_META: Record<
   { label: string; plural: string; defaultColor: string; hint: string }
 > = {
   major: {
-    label: 'Master Scope',
-    plural: 'Master World Scope',
+    label: 'Main Plot',
+    plural: 'Main Plot',
     defaultColor: '#d4a853',
-    hint: 'World-defining eras, wars, treaties, and planetary milestones',
+    hint: 'Main plot milestones, eras, wars, and treaties',
   },
   character: {
     label: 'Character',

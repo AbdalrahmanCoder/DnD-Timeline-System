@@ -474,6 +474,7 @@ export const ShareAccessModal: React.FC<ShareAccessModalProps> = ({
                     <div className="flex items-center gap-2.5 min-w-[180px]">
                       <FolderIcon
                         icon={folder.icon}
+                        iconImageUrl={folder.iconImageUrl}
                         className="w-4 h-4 shrink-0"
                         style={{ color: folder.color }}
                       />
@@ -658,7 +659,7 @@ export const ShareAccessModal: React.FC<ShareAccessModalProps> = ({
                         }
                         className="accent-[#14b8a6]"
                       />
-                      Allow public visitors to export handouts (Plain Text, Discord, PNG)
+                      Allow public visitors to export handouts (Markdown, CSV, HTML, PNG)
                     </label>
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input

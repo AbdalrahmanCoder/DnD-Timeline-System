@@ -42,13 +42,13 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
   onSelectEvent,
   onFocusTagStory,
 }) => {
-  const trackFolders = useMemo(
-    () =>
-      world.folders.filter(
-        (f) => !f.isSystemMajor && !(isPlayerView && f.visibility === 'dm_secret')
-      ),
-    [world.folders, isPlayerView]
-  );
+  const trackFolders = useMemo(() => {
+    const visible = world.folders.filter(
+      (f) => !(isPlayerView && f.visibility === 'dm_secret')
+    );
+    const nonMajor = visible.filter((f) => !f.isSystemMajor);
+    return nonMajor.length > 0 ? nonMajor : visible;
+  }, [world.folders, isPlayerView]);
 
   const defaultFolderId =
     trackFolders.find((f) => f.semanticKind === 'region')?.id ??
@@ -423,6 +423,7 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
               >
                 <FolderIcon
                   icon={folder.icon}
+                  iconImageUrl={folder.iconImageUrl}
                   className="w-3.5 h-3.5"
                   style={{ color: folder.color }}
                 />

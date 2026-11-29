@@ -661,6 +661,7 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
                     <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-[#7e8aa1] font-semibold">
                       <FolderIcon
                         icon={folder.icon}
+                        iconImageUrl={folder.iconImageUrl}
                         className="w-3 h-3"
                         style={{ color: folder.color }}
                       />

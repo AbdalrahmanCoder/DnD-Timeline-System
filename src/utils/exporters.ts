@@ -1,5 +1,6 @@
 import type {
-  HandoutTheme,
+  ExportHeadingFont,
+  ExportThemePalette,
   LockedViewerSnapshot,
   Tag,
   TimelineEvent,
@@ -8,19 +9,12 @@ import type {
 import { formatDateRange, getEraById, sortEventsChronologically } from './calendar';
 import { getEffectiveSummary } from './filtering';
 
-export type TextExportFormat =
-  | 'plain'
-  | 'discord'
-  | 'markdown'
-  | 'csv'
-  | 'bbcode'
-  | 'json';
+export type TextExportFormat = 'markdown' | 'csv' | 'bbcode' | 'json';
 
 export interface ExportScopeOptions {
   playerSafe: boolean;
   includeTags: boolean;
   includeLocations: boolean;
-  spoilerWrapDmNotes: boolean;
   scopeTitle?: string;
 }
 
@@ -108,134 +102,6 @@ export function prepareExportEvents(
   });
 }
 
-/**
- * Clean plain-text export with ZERO markdown syntax (#, *, `, >, ||).
- * Ready for Google Docs, Notepad, Roll20 handouts, emails, or plain chat.
- */
-export function generatePlainText(
-  world: WorldProject,
-  events: TimelineEvent[],
-  options: ExportScopeOptions
-): string {
-  const items = prepareExportEvents(world, events, options.playerSafe);
-  const titleLine = options.scopeTitle
-    ? `${world.name} — ${options.scopeTitle}`
-    : world.name;
-  const divider = '='.repeat(Math.min(72, Math.max(24, titleLine.length)));
-
-  const lines: string[] = [
-    titleLine.toUpperCase(),
-    divider,
-  ];
-  if (world.subtitle) lines.push(world.subtitle);
-  lines.push(
-    `${options.playerSafe ? 'Player Chronicle' : 'DM Archive (Includes Secrets)'} | ${items.length} recorded ${items.length === 1 ? 'event' : 'events'}`
-  );
-  lines.push('');
-
-  if (items.length === 0) {
-    lines.push('No chronological entries match the current filter.');
-    return lines.join('\n');
-  }
-
-  let currentEraId: string | null = null;
-  for (const item of items) {
-    if (item.eraId !== currentEraId) {
-      currentEraId = item.eraId;
-      const eraHeading = `${item.eraName} (${item.eraAbbreviation})`;
-      lines.push('');
-      lines.push(eraHeading);
-      lines.push('-'.repeat(eraHeading.length));
-    }
-
-    const prefix = item.isMajor ? '[MAJOR] ' : '';
-    const sub = item.subtitle ? ` (${item.subtitle})` : '';
-    lines.push(`${prefix}[${item.dateLabel}] ${item.title}${sub}`);
-
-    if (item.parentEventTitle) {
-      lines.push(`  Part of: ${item.parentEventTitle}`);
-    }
-    if (options.includeLocations && item.locationNote) {
-      lines.push(`  Location: ${item.locationNote}`);
-    }
-    lines.push(`  ${item.summary}`);
-
-    if (options.includeTags && item.tags.length > 0) {
-      lines.push(`  Tags: ${item.tags.map((t) => t.name).join(', ')}`);
-    }
-    if (!options.playerSafe && item.dmNotes?.trim()) {
-      lines.push(`  DM Secret: ${item.dmNotes.trim()}`);
-    }
-    lines.push('');
-  }
-
-  return lines.join('\n').trim();
-}
-
-export function generateDiscordMarkdown(
-  world: WorldProject,
-  events: TimelineEvent[],
-  options: ExportScopeOptions
-): string {
-  const items = prepareExportEvents(world, events, options.playerSafe);
-  const heading = options.scopeTitle
-    ? `# 📜 ${world.name} — ${options.scopeTitle}`
-    : `# 📜 ${world.name}`;
-
-  const lines: string[] = [
-    heading,
-    `> *${world.subtitle}*`,
-    options.playerSafe
-      ? `-# Player Chronicle · ${items.length} recorded ${items.length === 1 ? 'event' : 'events'}`
-      : `-# DM Archive (Includes Secrets) · ${items.length} recorded ${items.length === 1 ? 'event' : 'events'}`,
-    '',
-  ];
-
-  if (items.length === 0) {
-    lines.push('*No chronological entries match the current filter.*');
-    return lines.join('\n');
-  }
-
-  let currentEraId: string | null = null;
-  for (const item of items) {
-    if (item.eraId !== currentEraId) {
-      currentEraId = item.eraId;
-      lines.push(`## ✦ ${item.eraName} (${item.eraAbbreviation})`);
-    }
-
-    const prefix = item.isMajor ? '★ ' : '• ';
-    const titlePart = item.subtitle ? `**${item.title}** — *${item.subtitle}*` : `**${item.title}**`;
-    lines.push(`### ${prefix}\`${item.dateLabel}\` · ${titlePart}`);
-
-    if (item.parentEventTitle) {
-      lines.push(`-# ↳ Part of: ${item.parentEventTitle}`);
-    }
-    if (options.includeLocations && item.locationNote) {
-      lines.push(`-# 📍 ${item.locationNote}`);
-    }
-
-    lines.push(`> ${item.summary}`);
-
-    if (options.includeTags && item.tags.length > 0) {
-      const tagStr = item.tags.map((t) => `\`#${t.name}\``).join(' ');
-      lines.push(`-# Tags: ${tagStr}`);
-    }
-
-    if (!options.playerSafe && item.dmNotes?.trim()) {
-      const note = options.spoilerWrapDmNotes ? `||${item.dmNotes.trim()}||` : item.dmNotes.trim();
-      lines.push(`> 🔒 **DM Secret:** ${note}`);
-    }
-
-    lines.push('');
-  }
-
-  return lines.join('\n').trim();
-}
-
-/**
- * Standard Markdown tailored for Obsidian, Notion, and GitHub wikis
- * (no Discord-specific `-#` subtext or `||spoiler||` syntax).
- */
 export function generateStandardMarkdown(
   world: WorldProject,
   events: TimelineEvent[],
@@ -411,7 +277,9 @@ export function generateSanitizedJson(
       isMajor: ev.isMajor,
       parentEvent: ev.parentEventTitle,
       location: options.includeLocations ? ev.locationNote : undefined,
-      tags: options.includeTags ? ev.tags.map((t) => ({ name: t.name, category: t.category })) : undefined,
+      tags: options.includeTags
+        ? ev.tags.map((t) => ({ name: t.name, category: t.category }))
+        : undefined,
       summary: ev.summary,
       dmNotes: ev.dmNotes,
     })),
@@ -419,12 +287,6 @@ export function generateSanitizedJson(
   return JSON.stringify(payload, null, 2);
 }
 
-/**
- * Generates a full re-uploadable `.otto.json` timeline file for the filtered slice.
- * When `playerSafe` is true or `lockedSnapshot` is provided, strips DM secrets,
- * DM-secret folders, DM-secret map nodes, and embeds the website member/visitor
- * permission snapshot directly into the file.
- */
 export function buildShareableWorldFile(
   world: WorldProject,
   events: TimelineEvent[],
@@ -495,6 +357,7 @@ export function buildShareableWorldFile(
     name: scopeTitle && !isFullWorld ? `${world.name} (${scopeTitle})` : world.name,
     discordWebhookUrl: playerSafe ? undefined : world.discordWebhookUrl,
     folders: safeFolders,
+    characters: playerSafe ? [] : world.characters,
     tags:
       isFullWorld || (events.length === world.events.length && playerSafe)
         ? allowedTags
@@ -531,18 +394,6 @@ export function generateTextByFormat(
   options: ExportScopeOptions
 ): { content: string; extension: string; mime: string } {
   switch (format) {
-    case 'plain':
-      return {
-        content: generatePlainText(world, events, options),
-        extension: 'txt',
-        mime: 'text/plain;charset=utf-8',
-      };
-    case 'discord':
-      return {
-        content: generateDiscordMarkdown(world, events, options),
-        extension: 'md',
-        mime: 'text/markdown;charset=utf-8',
-      };
     case 'markdown':
       return {
         content: generateStandardMarkdown(world, events, options),
@@ -570,11 +421,23 @@ export function generateTextByFormat(
   }
 }
 
-const DISCORD_THEME_COLORS: Record<HandoutTheme, number> = {
-  obsidian: 0xd4a853,
-  parchment: 0xb45309,
-  starlight: 0x38bdf8,
-};
+function hexToDiscordColor(hex: string): number {
+  const clean = hex.replace('#', '');
+  const parsed = parseInt(clean, 16);
+  return Number.isFinite(parsed) ? parsed : 0xd4a853;
+}
+
+export function headingFontStack(font: ExportHeadingFont): string {
+  switch (font) {
+    case 'sans':
+      return "'Segoe UI', system-ui, -apple-system, sans-serif";
+    case 'mono':
+      return "'Cascadia Code', ui-monospace, SFMono-Regular, monospace";
+    case 'serif':
+    default:
+      return "Georgia, 'Times New Roman', serif";
+  }
+}
 
 export interface DiscordWebhookEmbed {
   title: string;
@@ -594,10 +457,10 @@ export function generateDiscordWebhookPayload(
   world: WorldProject,
   events: TimelineEvent[],
   options: ExportScopeOptions,
-  theme: HandoutTheme
+  palette: ExportThemePalette
 ): DiscordWebhookPayload {
   const items = prepareExportEvents(world, events, options.playerSafe);
-  const color = DISCORD_THEME_COLORS[theme];
+  const color = hexToDiscordColor(palette.accent);
 
   const eraGroups: Array<{ eraName: string; eraAbbr: string; entries: SanitizedExportEvent[] }> = [];
   for (const item of items) {
@@ -679,7 +542,7 @@ export function generateStandaloneHtml(
   world: WorldProject,
   events: TimelineEvent[],
   options: ExportScopeOptions,
-  theme: HandoutTheme
+  palette: ExportThemePalette
 ): string {
   const items = prepareExportEvents(world, events, options.playerSafe);
   const usedTagMap = new Map<string, Tag>();
@@ -687,37 +550,7 @@ export function generateStandaloneHtml(
     for (const t of item.tags) usedTagMap.set(t.id, t);
   }
   const usedTags = Array.from(usedTagMap.values());
-
-  const palette =
-    theme === 'parchment'
-      ? {
-          bg: '#f5eedc',
-          panel: '#efe5cc',
-          card: '#fbf7eb',
-          border: '#d6c6a1',
-          text: '#2d2217',
-          muted: '#6e5a42',
-          accent: '#9a3412',
-        }
-      : theme === 'starlight'
-        ? {
-            bg: '#070b18',
-            panel: '#0e152b',
-            card: '#131d38',
-            border: '#25355c',
-            text: '#e6f1ff',
-            muted: '#8ea4cc',
-            accent: '#38bdf8',
-          }
-        : {
-            bg: '#0c0f15',
-            panel: '#141923',
-            card: '#19202d',
-            border: '#2b3447',
-            text: '#ece6d8',
-            muted: '#9ca3b5',
-            accent: '#d4a853',
-          };
+  const headingFont = headingFontStack(palette.headingFont);
 
   const payloadJson = JSON.stringify({ items, tags: usedTags }).replace(/</g, '\\u003c');
   const titleText = options.scopeTitle ? `${world.name} — ${options.scopeTitle}` : world.name;
@@ -732,7 +565,7 @@ export function generateStandaloneHtml(
   * { box-sizing: border-box; }
   body {
     margin: 0; padding: 32px 20px 64px;
-    background: ${palette.bg}; color: ${palette.text};
+    background: ${palette.bg}; color: ${palette.textColor};
     font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
     line-height: 1.55;
   }
@@ -741,47 +574,47 @@ export function generateStandaloneHtml(
     border-bottom: 1px solid ${palette.border}; padding-bottom: 20px; margin-bottom: 24px;
   }
   h1 {
-    font-family: Georgia, 'Times New Roman', serif;
+    font-family: ${headingFont};
     margin: 0 0 6px; font-size: 2rem; color: ${palette.accent};
   }
-  .sub { color: ${palette.muted}; margin: 0; font-size: 0.95rem; }
+  .sub { color: ${palette.mutedColor}; margin: 0; font-size: 0.95rem; }
   .controls {
-    background: ${palette.panel}; border: 1px solid ${palette.border};
+    background: ${palette.panelBg}; border: 1px solid ${palette.border};
     border-radius: 12px; padding: 14px; margin-bottom: 26px;
   }
   .search {
     width: 100%; padding: 9px 12px; border-radius: 8px;
-    border: 1px solid ${palette.border}; background: ${palette.card};
-    color: ${palette.text}; font-size: 0.9rem; margin-bottom: 10px;
+    border: 1px solid ${palette.border}; background: ${palette.cardBg};
+    color: ${palette.textColor}; font-size: 0.9rem; margin-bottom: 10px;
   }
   .tagbar { display: flex; flex-wrap: wrap; gap: 6px; }
   .tagbtn {
-    border: 1px solid ${palette.border}; background: ${palette.card};
-    color: ${palette.text}; border-radius: 999px; padding: 4px 10px;
+    border: 1px solid ${palette.border}; background: ${palette.cardBg};
+    color: ${palette.textColor}; border-radius: 999px; padding: 4px 10px;
     font-size: 0.78rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
   }
   .tagbtn.active { border-color: ${palette.accent}; background: ${palette.accent}26; font-weight: 600; }
   .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
   .era {
-    font-family: Georgia, serif; font-size: 1.15rem; color: ${palette.accent};
+    font-family: ${headingFont}; font-size: 1.15rem; color: ${palette.accent};
     margin: 28px 0 12px; padding-bottom: 6px; border-bottom: 1px dashed ${palette.border};
   }
   .card {
-    background: ${palette.card}; border: 1px solid ${palette.border};
+    background: ${palette.cardBg}; border: 1px solid ${palette.border};
     border-left: 4px solid ${palette.border}; border-radius: 10px;
     padding: 16px 18px; margin-bottom: 14px;
   }
   .card.major { border-left-color: ${palette.accent}; }
   .date { font-family: ui-monospace, monospace; font-size: 0.8rem; color: ${palette.accent}; font-weight: 600; }
-  .title { font-family: Georgia, serif; font-size: 1.15rem; margin: 4px 0 2px; font-weight: 700; }
-  .meta { font-size: 0.8rem; color: ${palette.muted}; margin-bottom: 8px; }
+  .title { font-family: ${headingFont}; font-size: 1.15rem; margin: 4px 0 2px; font-weight: 700; color: ${palette.titleColor}; }
+  .meta { font-size: 0.8rem; color: ${palette.mutedColor}; margin-bottom: 8px; }
   .summary { margin: 8px 0 10px; font-size: 0.93rem; }
   .pill {
     display: inline-flex; align-items: center; gap: 5px; font-size: 0.75rem;
     padding: 2px 8px; border-radius: 999px; border: 1px solid ${palette.border};
-    margin: 0 6px 4px 0; color: ${palette.text};
+    margin: 0 6px 4px 0; color: ${palette.titleColor};
   }
-  .empty { text-align: center; color: ${palette.muted}; padding: 40px 12px; }
+  .empty { text-align: center; color: ${palette.mutedColor}; padding: 40px 12px; }
 </style>
 </head>
 <body>

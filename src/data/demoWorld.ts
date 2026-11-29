@@ -104,61 +104,57 @@ export function createDemoWorld(): WorldProject {
       allowPublicFolderRename: false,
       defaultInviteRole: 'player',
     },
-    // These ARE the sidebar folders (DM-named, with per-folder player owners & rename access)
-    folders: [
+    folders: createDefaultTagFolders(),
+    characters: [
       {
-        id: DEFAULT_FOLDER_IDS.major,
-        name: 'Master World Scope',
-        color: '#d4a853',
-        icon: 'crown',
-        semanticKind: 'major',
-        description: 'World-defining eras, wars, treaties, and planetary milestones.',
-        renameAccess: 'dm_only',
-        visibility: 'public',
-        isSystemMajor: true,
+        id: 'char-markus',
+        name: 'Markus von Wolfgrädt',
+        title: 'Exiled Field Marshal of the Iron Wolves',
+        kind: 'npc',
+        raceOrType: 'Human (Medium Humanoid) · Lawful Neutral',
+        affiliation: 'Iron Wolf Regiment (Exiled)',
+        description:
+          'Veteran commander of Rosenmark’s vanguard who led decisive flanking maneuvers across Florence and Rosenmark before uncovering the Crimson Pact conspiracy.',
+        dmNotes:
+          'Currently sheltering forty loyal veterans near Valenhorn Ridge. Will ally with the party if shown proof of Vane’s Ironpass excavation.',
+        linkedTagId: 'tag-markus',
+        includeStatBlock: true,
+        statBlock: {
+          armorClass: '18 (Half Plate, Shield)',
+          hitPoints: '112 (15d8 + 45)',
+          speed: '30 ft.',
+          challengeRating: '6 (2,300 XP)',
+          str: 18,
+          dex: 14,
+          con: 16,
+          int: 15,
+          wis: 14,
+          cha: 16,
+          savingThrows: 'Str +7, Con +6, Wis +5',
+          skills: 'Athletics +7, History +5, Intimidation +6, Perception +5',
+          senses: 'Passive Perception 15',
+          languages: 'Common, High Rosenmark, Florentine',
+          traits:
+            'Tactical Presence. Allies within 30 ft. who can hear Markus add 1d4 to initiative rolls and saving throws against being frightened.',
+          actions:
+            'Multiattack. Markus makes three longswords attacks or two attacks and issues a Vanguard Command.\nGreatsword of the Wolf. Melee Weapon Attack: +7 to hit, reach 5 ft., one target. Hit: 11 (2d6 + 4) slashing damage.\nVanguard Command (Recharge 5–6). Up to two allies within 30 ft. may immediately use their reaction to move half their speed and make one weapon attack.',
+          reactions:
+            'Parry. Markus adds 3 to his AC against one melee attack that would hit him.',
+        },
       },
       {
-        id: DEFAULT_FOLDER_IDS.character,
-        name: 'Characters',
-        color: '#60a5fa',
-        icon: 'user',
-        semanticKind: 'character',
-        description: 'Named generals, rulers, scouts, and NPCs tracked across time.',
-        renameAccess: 'dm_only',
-        visibility: 'public',
-      },
-      {
-        id: DEFAULT_FOLDER_IDS.region,
-        name: 'Regions & Kingdoms',
-        color: '#f59e0b',
-        icon: 'map_pin',
-        semanticKind: 'region',
-        description: 'Countries, provinces, cities, and branching regional lore.',
-        ownerPlayerId: 'player-alex',
-        renameAccess: 'owner_only',
-        visibility: 'public',
-      },
-      {
-        id: DEFAULT_FOLDER_IDS.faction,
-        name: 'Factions & Orders',
-        color: '#a78bfa',
-        icon: 'shield',
-        semanticKind: 'faction',
-        description: 'Regiments, civic guards, and secret noble cabals.',
-        ownerPlayerId: 'player-sam',
-        renameAccess: 'owner_only',
-        visibility: 'public',
-      },
-      {
-        id: DEFAULT_FOLDER_IDS.theme,
-        name: 'Wars, Arcs & Relics',
-        color: '#34d399',
-        icon: 'sparkles',
-        semanticKind: 'theme',
-        description: 'Conflicts, quests, relics, and shared party threads.',
-        ownerPlayerId: 'player-maya',
-        renameAccess: 'all_players',
-        visibility: 'public',
+        id: 'char-elena',
+        name: 'Duchess Elena of Florence',
+        title: 'Sovereign of Bellavista Gate',
+        kind: 'npc',
+        raceOrType: 'Human (Medium Humanoid) · Lawful Good',
+        affiliation: 'Grand Duchy of Florence',
+        description:
+          'Astute diplomat and battlefield rally-leader who defended Bellavista Gate during the three-month siege of IR 819 and negotiated the Treaty of the Ashen Spire.',
+        dmNotes:
+          'Suspects Vane violated the secret codicil near Ironpass and quietly funds Kaelen’s border reconnaissance.',
+        linkedTagId: 'tag-elena',
+        includeStatBlock: false,
       },
     ],
     mapConfig: {
@@ -341,13 +337,13 @@ export function createDemoWorld(): WorldProject {
         category: 'major',
         color: '#d4a853',
         description:
-          'Master world timeline events: broad war time-frames, planetary omens, treaties, and era transitions.',
+          'Main plot milestones: broad war time-frames, planetary omens, treaties, and era transitions.',
         isSystemMajor: true,
       },
       {
         id: 'tag-florence',
         name: 'Florence',
-        folderId: DEFAULT_FOLDER_IDS.region,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'region',
         color: '#d97706',
         description:
@@ -356,7 +352,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-ironpass',
         name: 'Ironpass',
-        folderId: DEFAULT_FOLDER_IDS.region,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'region',
         color: '#f59e0b',
         parentTagId: 'tag-florence',
@@ -366,7 +362,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-rosenmark',
         name: 'Rosenmark',
-        folderId: DEFAULT_FOLDER_IDS.region,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'region',
         color: '#dc2626',
         description:
@@ -375,7 +371,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-duskford',
         name: 'Duskford',
-        folderId: DEFAULT_FOLDER_IDS.region,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'region',
         color: '#ef4444',
         parentTagId: 'tag-rosenmark',
@@ -385,7 +381,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-valenhorn',
         name: 'Valenhorn',
-        folderId: DEFAULT_FOLDER_IDS.region,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'region',
         color: '#0d9488',
         description:
@@ -394,7 +390,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-markus',
         name: 'Markus von Wolfgrädt',
-        folderId: DEFAULT_FOLDER_IDS.character,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'character',
         color: '#60a5fa',
         description:
@@ -403,7 +399,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-elena',
         name: 'Duchess Elena of Florence',
-        folderId: DEFAULT_FOLDER_IDS.character,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'character',
         color: '#f472b6',
         description:
@@ -412,7 +408,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-vane',
         name: 'Arch-Chancellor Vane',
-        folderId: DEFAULT_FOLDER_IDS.character,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'character',
         color: '#a78bfa',
         description:
@@ -421,7 +417,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-kaelen',
         name: 'Kaelen the Ash-Sworn',
-        folderId: DEFAULT_FOLDER_IDS.character,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'character',
         color: '#34d399',
         description:
@@ -430,7 +426,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-iron-wolf',
         name: 'Iron Wolf Regiment',
-        folderId: DEFAULT_FOLDER_IDS.faction,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'faction',
         color: '#94a3b8',
         description:
@@ -439,7 +435,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-civic-guard',
         name: 'Florentine Civic Guard',
-        folderId: DEFAULT_FOLDER_IDS.faction,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'faction',
         color: '#fbbf24',
         description:
@@ -448,7 +444,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-crimson-pact',
         name: 'Crimson Pact',
-        folderId: DEFAULT_FOLDER_IDS.faction,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'faction',
         color: '#c084fc',
         description:
@@ -457,7 +453,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-twin-crowns',
         name: 'War of the Twin Crowns',
-        folderId: DEFAULT_FOLDER_IDS.theme,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'theme',
         color: '#fb923c',
         description:
@@ -466,7 +462,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-sunblade',
         name: 'Sunblade Relic',
-        folderId: DEFAULT_FOLDER_IDS.theme,
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'theme',
         color: '#facc15',
         description:
@@ -740,12 +736,14 @@ export function createBlankWorld(name = 'Untitled Realm'): WorldProject {
       ],
     },
     players: [],
+    characters: [],
     shareSettings: {
       enabled: false,
-      slug: name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '') || 'untitled-realm',
+      slug:
+        name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'untitled-realm',
       allowMapView: true,
       allowExports: true,
       allowPublicFolderRename: false,
@@ -764,7 +762,7 @@ export function createBlankWorld(name = 'Untitled Realm'): WorldProject {
         folderId: DEFAULT_FOLDER_IDS.major,
         category: 'major',
         color: '#d4a853',
-        description: 'Master world timeline milestones, wars, and era transitions.',
+        description: 'Main plot milestones, wars, and era transitions.',
         isSystemMajor: true,
       },
     ],

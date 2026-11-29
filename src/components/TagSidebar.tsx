@@ -468,10 +468,10 @@ export const TagSidebar: React.FC<TagSidebarProps> = ({
                   ? 'bg-[#d4a853]/20 border-[#d4a853]/70 text-[#f8e6bd]'
                   : 'bg-[#151a25] border-[#232b3d] text-[#c7b384] hover:border-[#d4a853]/40 hover:bg-[#d4a853]/10'
               }`}
-              title="Show only Master World events tagged Major"
+              title="Show only Main Plot events tagged Major"
             >
               <Crown className="w-3.5 h-3.5 text-[#d4a853]" />
-              Master Lore
+              Main Plot
             </button>
           )}
         </div>
@@ -631,10 +631,18 @@ export const TagSidebar: React.FC<TagSidebarProps> = ({
                   }
                   clearDragState();
                 }}
-                className={`group rounded-lg px-1.5 py-1 transition-all ${
+                style={
                   isFolderDropTarget
-                    ? 'bg-[#d4a853]/22 ring-2 ring-[#d4a853]'
-                    : 'hover:bg-[#151b28]'
+                    ? undefined
+                    : {
+                        borderLeftColor: folder.color,
+                        backgroundColor: `${folder.color}12`,
+                      }
+                }
+                className={`group rounded-lg border-l-2 px-1.5 py-1 transition-all ${
+                  isFolderDropTarget
+                    ? 'bg-[#d4a853]/22 ring-2 ring-[#d4a853] border-l-[#d4a853]'
+                    : 'hover:brightness-115'
                 }`}
               >
                 {isRenaming ? (
@@ -691,10 +699,17 @@ export const TagSidebar: React.FC<TagSidebarProps> = ({
                         )}
                         <FolderIcon
                           icon={folder.icon}
+                          iconImageUrl={folder.iconImageUrl}
                           className="w-3.5 h-3.5 shrink-0"
                           style={{ color: folder.color }}
                         />
-                        <span className="truncate">{folder.name}</span>
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: folder.color }}
+                        />
+                        <span className="truncate" style={{ color: '#e8e3d5' }}>
+                          {folder.name}
+                        </span>
                         {folder.visibility === 'dm_secret' && (
                           <EyeOff className="w-3 h-3 text-[#c084fc] shrink-0" />
                         )}
