@@ -5,7 +5,12 @@ import type {
   TimelineEvent,
   WorldProject,
 } from '../types';
-import { formatDateRange, formatWorldDate, sortEventsChronologically, toEpochTick } from './calendar';
+import {
+  formatDateRange,
+  formatWorldDate,
+  sortEventsChronologically,
+  toEpochTick,
+} from './calendar';
 
 export interface FilterOptions {
   selectedTagIds: string[];
@@ -14,11 +19,11 @@ export interface FilterOptions {
   isPlayerView: boolean;
   includeSubRegions?: boolean;
   eraFilterId?: string | 'all';
+  folderFilterId?: string | 'all';
 }
 
 /**
- * Expands a region tag to include its descendant sub-region tags
- * (e.g., filtering by "Florence" also matches events tagged "Ironpass").
+ * Expands a tag to include all recursively nested descendant tags.
  */
 export function expandTagWithDescendants(tagId: string, allTags: Tag[]): Set<string> {
   const result = new Set<string>([tagId]);
@@ -53,10 +58,14 @@ export function filterEvents(world: WorldProject, options: FilterOptions): Timel
     isPlayerView,
     includeSubRegions = true,
     eraFilterId = 'all',
+    folderFilterId = 'all',
   } = options;
 
   const q = searchQuery.trim().toLowerCase();
   const tagMap = new Map(world.tags.map((t) => [t.id, t]));
+  const secretFolderIds = new Set(
+    world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
+  );
 
   const expandedSelectedSets = selectedTagIds.map((id) =>
     includeSubRegions ? expandTagWithDescendants(id, world.tags) : new Set([id])
@@ -65,6 +74,18 @@ export function filterEvents(world: WorldProject, options: FilterOptions): Timel
   const filtered = world.events.filter((ev) => {
     if (isPlayerView && ev.visibility === 'dm_secret') {
       return false;
+    }
+
+    if (isPlayerView && ev.folderId && secretFolderIds.has(ev.folderId)) {
+      return false;
+    }
+
+    if (folderFilterId !== 'all') {
+      if (folderFilterId === 'unfiled') {
+        if (ev.folderId) return false;
+      } else if (ev.folderId !== folderFilterId) {
+        return false;
+      }
     }
 
     if (eraFilterId !== 'all' && ev.startDate.eraId !== eraFilterId) {
@@ -119,10 +140,14 @@ export function getTagEventCount(
   const allowed = includeSubRegions
     ? expandTagWithDescendants(tagId, world.tags)
     : new Set([tagId]);
+  const secretFolderIds = new Set(
+    world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
+  );
 
   let count = 0;
   for (const ev of world.events) {
     if (isPlayerView && ev.visibility === 'dm_secret') continue;
+    if (isPlayerView && ev.folderId && secretFolderIds.has(ev.folderId)) continue;
     if (ev.tagIds.some((tid) => allowed.has(tid))) count++;
   }
   return count;
@@ -145,10 +170,15 @@ export function computeTagStoryAnalytics(
   calendar: CustomCalendar = world.calendar
 ): TagStoryAnalytics {
   const allowed = expandTagWithDescendants(tag.id, world.tags);
+  const secretFolderIds = new Set(
+    world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
+  );
+
   const matching = sortEventsChronologically(
     world.events.filter(
       (ev) =>
         !(isPlayerView && ev.visibility === 'dm_secret') &&
+        !(isPlayerView && ev.folderId && secretFolderIds.has(ev.folderId)) &&
         ev.tagIds.some((id) => allowed.has(id))
     ),
     calendar

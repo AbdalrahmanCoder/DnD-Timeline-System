@@ -63,10 +63,20 @@ export const TagPill: React.FC<TagPillProps> = ({
           : 'cursor-default'
       }`}
     >
-      <span
-        className="w-2 h-2 rounded-full shrink-0"
-        style={{ backgroundColor: tag.color }}
-      />
+      {tag.imageUrl ? (
+        <img
+          src={tag.imageUrl}
+          alt={tag.name}
+          className={`${
+            size === 'sm' ? 'w-4 h-4' : 'w-3.5 h-3.5'
+          } rounded-full object-cover shrink-0`}
+        />
+      ) : (
+        <span
+          className="w-2 h-2 rounded-full shrink-0"
+          style={{ backgroundColor: tag.color }}
+        />
+      )}
       <span className="truncate max-w-[160px]">{tag.name}</span>
       {typeof count === 'number' && (
         <span className="font-mono-num text-[10px] opacity-70 ml-0.5">{count}</span>

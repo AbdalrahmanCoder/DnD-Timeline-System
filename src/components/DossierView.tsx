@@ -21,6 +21,8 @@ import { CategoryIcon } from './TagPill';
 interface DossierViewProps {
   world: WorldProject;
   isPlayerView: boolean;
+  canEditTags: boolean;
+  canExport: boolean;
   onFocusTagStory: (tagId: string) => void;
   onSelectEvent: (event: TimelineEvent) => void;
   onEditTag: (tag: Tag) => void;
@@ -39,6 +41,8 @@ const TABS: Array<{ id: TagCategory | 'all'; label: string }> = [
 export const DossierView: React.FC<DossierViewProps> = ({
   world,
   isPlayerView,
+  canEditTags,
+  canExport,
   onFocusTagStory,
   onSelectEvent,
   onEditTag,
@@ -81,14 +85,16 @@ export const DossierView: React.FC<DossierViewProps> = ({
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={() => onCreateTag(activeTab === 'all' ? 'character' : activeTab)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1c2436] hover:bg-[#253048] border border-[#323f5c] text-xs font-medium text-[#ebe5d8] cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5 text-[#d4a853]" />
-          New {activeTab === 'all' ? 'Tag' : TAG_CATEGORY_META[activeTab].label}
-        </button>
+        {canEditTags && (
+          <button
+            type="button"
+            onClick={() => onCreateTag(activeTab === 'all' ? 'character' : activeTab)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1c2436] hover:bg-[#253048] border border-[#323f5c] text-xs font-medium text-[#ebe5d8] cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 text-[#d4a853]" />
+            New {activeTab === 'all' ? 'Tag' : TAG_CATEGORY_META[activeTab].label}
+          </button>
+        )}
       </div>
 
       {/* Dossier Cards Grid */}
@@ -115,47 +121,61 @@ export const DossierView: React.FC<DossierViewProps> = ({
                   }}
                 >
                   <div className="flex items-start justify-between gap-2 mb-1.5">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 mb-1">
-                        <span
-                          className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border"
-                          style={{
-                            color: tag.color,
-                            borderColor: `${tag.color}50`,
-                            backgroundColor: `${tag.color}15`,
-                          }}
-                        >
-                          <CategoryIcon category={tag.category} className="w-3 h-3" />
-                          {TAG_CATEGORY_META[tag.category].label}
-                        </span>
-                        {parentTag && (
-                          <span className="text-[11px] text-[#8d98ae]">
-                            inside <strong className="text-[#cfd7e8]">{parentTag.name}</strong>
+                    <div className="flex items-start gap-3 min-w-0">
+                      {tag.imageUrl && (
+                        <img
+                          src={tag.imageUrl}
+                          alt={tag.name}
+                          className="w-12 h-12 rounded-xl object-cover border-2 shrink-0"
+                          style={{ borderColor: tag.color }}
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 mb-1">
+                          <span
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border"
+                            style={{
+                              color: tag.color,
+                              borderColor: `${tag.color}50`,
+                              backgroundColor: `${tag.color}15`,
+                            }}
+                          >
+                            <CategoryIcon category={tag.category} className="w-3 h-3" />
+                            {TAG_CATEGORY_META[tag.category].label}
                           </span>
-                        )}
+                          {parentTag && (
+                            <span className="text-[11px] text-[#8d98ae]">
+                              inside <strong className="text-[#cfd7e8]">{parentTag.name}</strong>
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="font-display text-lg text-[#f7f2e7] truncate">
+                          {tag.name}
+                        </h3>
                       </div>
-                      <h3 className="font-display text-lg text-[#f7f2e7] truncate">
-                        {tag.name}
-                      </h3>
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onEditTag(tag)}
-                        title="Edit tag"
-                        className="p-1.5 rounded-lg text-[#8c97ad] hover:text-white hover:bg-[#222c42] cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onExportTagArc(tag.id)}
-                        title="Export this story arc"
-                        className="p-1.5 rounded-lg text-[#8c97ad] hover:text-[#d4a853] hover:bg-[#222c42] cursor-pointer"
-                      >
-                        <Share2 className="w-3.5 h-3.5" />
-                      </button>
+                      {canEditTags && (
+                        <button
+                          type="button"
+                          onClick={() => onEditTag(tag)}
+                          title="Edit tag & portrait"
+                          className="p-1.5 rounded-lg text-[#8c97ad] hover:text-white hover:bg-[#222c42] cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {canExport && (
+                        <button
+                          type="button"
+                          onClick={() => onExportTagArc(tag.id)}
+                          title="Export this story arc"
+                          className="p-1.5 rounded-lg text-[#8c97ad] hover:text-[#d4a853] hover:bg-[#222c42] cursor-pointer"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
 

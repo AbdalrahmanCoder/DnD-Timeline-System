@@ -1,11 +1,12 @@
-import React, { useMemo, useState } from 'react';
-import { Trash2, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { ImagePlus, Trash2, X } from 'lucide-react';
 import {
   PRESET_TAG_COLORS,
   TAG_CATEGORY_META,
   type Tag,
   type TagCategory,
 } from '../types';
+import { processUploadedImage } from '../utils/images';
 import { wouldCreateTagCycle } from '../utils/nesting';
 import { CategoryIcon } from './TagPill';
 
@@ -38,8 +39,10 @@ export const TagModal: React.FC<TagModalProps> = ({
   );
   const [description, setDescription] = useState(existingTag?.description ?? '');
   const [parentTagId, setParentTagId] = useState(existingTag?.parentTagId ?? '');
+  const [imageUrl, setImageUrl] = useState(existingTag?.imageUrl ?? '');
+  const [imgError, setImgError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Any tag can be nested inside any other tag (except itself or its own descendants)
   const availableParents = useMemo(() => {
     return allTags
       .filter((candidate) => {
@@ -48,6 +51,23 @@ export const TagModal: React.FC<TagModalProps> = ({
       })
       .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
   }, [allTags, existingTag]);
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImgError(null);
+    try {
+      const dataUrl = await processUploadedImage(file, {
+        maxWidth: 420,
+        maxHeight: 420,
+        preserveTransparency: true,
+      });
+      setImageUrl(dataUrl);
+    } catch (err) {
+      setImgError(err instanceof Error ? err.message : 'Failed to load image.');
+    }
+    e.target.value = '';
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,12 +82,13 @@ export const TagModal: React.FC<TagModalProps> = ({
       description: description.trim(),
       parentTagId: !existingTag?.isSystemMajor && parentTagId ? parentTagId : undefined,
       isSystemMajor: existingTag?.isSystemMajor ?? category === 'major',
+      imageUrl: imageUrl.trim() || undefined,
     });
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
-      <div className="w-full max-w-md rounded-xl border border-[#2b3449] bg-[#131824] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-md max-h-[92vh] flex flex-col rounded-xl border border-[#2b3449] bg-[#131824] shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#222a3c]">
           <h2 className="font-display text-lg text-[#f5efe0]">
             {existingTag ? `Edit Tag — ${existingTag.name}` : 'Create Lore Tag'}
@@ -81,7 +102,53 @@ export const TagModal: React.FC<TagModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
+          {/* Portrait / Crest Image Import */}
+          <div className="flex items-center gap-4 rounded-xl border border-[#242d40] bg-[#0e121b] p-3">
+            <div
+              className="w-16 h-16 rounded-xl border-2 flex items-center justify-center overflow-hidden shrink-0 bg-[#151c2a]"
+              style={{ borderColor: `${color}88` }}
+            >
+              {imageUrl ? (
+                <img src={imageUrl} alt={name || 'Tag portrait'} className="w-full h-full object-cover" />
+              ) : (
+                <CategoryIcon category={category} className="w-6 h-6" style={{ color }} />
+              )}
+            </div>
+            <div className="flex-1 min-w-0 space-y-1.5">
+              <div className="text-xs font-medium text-[#e8e3d5]">
+                {category === 'character' ? 'Character Portrait' : 'Tag Emblem / Image'}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#1d2536] hover:bg-[#273248] border border-[#323e57] text-[11px] text-[#f3d48c] cursor-pointer"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  {imageUrl ? 'Replace Image' : 'Import Image'}
+                </button>
+                {imageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setImageUrl('')}
+                    className="px-2 py-1 rounded-md text-[11px] text-[#f87171] hover:bg-[#f87171]/15 cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleImageUpload}
+                className="hidden"
+              />
+              {imgError && <p className="text-[11px] text-[#f87171]">{imgError}</p>}
+            </div>
+          </div>
+
           <div>
             <label className="block text-xs font-medium text-[#b8c1d4] mb-1.5">
               Tag Name

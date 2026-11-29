@@ -3,33 +3,55 @@ import {
   BookOpen,
   Compass,
   Eye,
+  Folder,
   FolderSync,
   GitFork,
+  Lock,
+  Map as MapIcon,
   Plus,
   ScrollText,
   Settings,
   Share2,
   Shield,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import { createBlankWorld, createDemoWorld } from './data/demoWorld';
-import type {
-  FilterMatchMode,
-  Tag,
-  TagCategory,
-  TimelineEvent,
-  ViewMode,
-  WorldProject,
+import {
+  PLAYER_ACCESS_META,
+  type CampaignPlayer,
+  type FilterMatchMode,
+  type LoreFolder,
+  type PlayerAccessLevel,
+  type Tag,
+  type TagCategory,
+  type TimelineEvent,
+  type ViewMode,
+  type WorldMapConfig,
+  type WorldProject,
 } from './types';
 import { computeTagStoryAnalytics, filterEvents } from './utils/filtering';
 import { wouldCreateTagCycle } from './utils/nesting';
+import {
+  canCreateEvent,
+  canEditMap,
+  canEditTags,
+  canExportTimeline,
+  canManageFoldersAndPlayers,
+  canOpenWorldSettings,
+  canRenameFolder,
+  canUnlockDmView,
+  getEffectivePermissionContext,
+} from './utils/permissions';
 import { loadWorldFromStorage, saveWorldToStorage } from './utils/storage';
 import { ChronicleView } from './components/ChronicleView';
 import { DossierView } from './components/DossierView';
 import { EventDrawer } from './components/EventDrawer';
 import { ExportModal } from './components/ExportModal';
 import { FileTransferModal } from './components/FileTransferModal';
+import { FolderModal } from './components/FolderModal';
+import { MapNodeView } from './components/MapNodeView';
 import { StoryFocusBanner } from './components/StoryFocusBanner';
 import { SwimlanesView } from './components/SwimlanesView';
 import { TagModal } from './components/TagModal';
@@ -42,12 +64,20 @@ export default function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('chronicle');
   const [isPlayerView, setIsPlayerView] = useState(false);
 
+  // Player simulation / identity state (when in Player View or locked player file)
+  const [simulatedAccessLevel, setSimulatedAccessLevel] =
+    useState<PlayerAccessLevel>('folder_rename');
+  const [activePlayerId, setActivePlayerId] = useState<string | null>(
+    () => loadWorldFromStorage().players[0]?.id ?? null
+  );
+
   // Filtering & Story Tracking State
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [focusedTagId, setFocusedTagId] = useState<string | null>(null);
   const [matchMode, setMatchMode] = useState<FilterMatchMode>('AND');
   const [includeNestedTags, setIncludeNestedTags] = useState(true);
   const [eraFilterId, setEraFilterId] = useState<string | 'all'>('all');
+  const [folderFilterId, setFolderFilterId] = useState<string | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Modals & Drawers
@@ -62,6 +92,11 @@ export default function App() {
     defaultCategory: TagCategory;
   }>({ open: false, tag: null, defaultCategory: 'character' });
 
+  const [folderModalState, setFolderModalState] = useState<{
+    open: boolean;
+    folder: LoreFolder | null;
+  }>({ open: false, folder: null });
+
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fileModalOpen, setFileModalOpen] = useState(false);
   const [exportState, setExportState] = useState<{
@@ -71,9 +106,7 @@ export default function App() {
 
   // Toast Feedback
   const [toast, setToast] = useState<string | null>(null);
-  const notify = (msg: string) => {
-    setToast(msg);
-  };
+  const notify = (msg: string) => setToast(msg);
 
   useEffect(() => {
     if (!toast) return;
@@ -86,7 +119,34 @@ export default function App() {
     saveWorldToStorage(world);
   }, [world]);
 
+  // Effective Permission Context (respects DM-locked exported player files!)
+  const permissions = useMemo(
+    () =>
+      getEffectivePermissionContext(
+        world,
+        isPlayerView,
+        simulatedAccessLevel,
+        activePlayerId
+      ),
+    [world, isPlayerView, simulatedAccessLevel, activePlayerId]
+  );
+
+  // Redirect away from Map if a DM locked map view off on a player export
+  useEffect(() => {
+    if (viewMode === 'map' && !permissions.allowMapView) {
+      setViewMode('chronicle');
+    }
+  }, [viewMode, permissions.allowMapView]);
+
   const tagMap = useMemo(() => new Map(world.tags.map((t) => [t.id, t])), [world.tags]);
+  const folderMap = useMemo(
+    () => new Map(world.folders.map((f) => [f.id, f])),
+    [world.folders]
+  );
+  const playerMap = useMemo(
+    () => new Map(world.players.map((p) => [p.id, p])),
+    [world.players]
+  );
 
   const visibleEvents = useMemo(
     () =>
@@ -94,11 +154,21 @@ export default function App() {
         selectedTagIds,
         matchMode,
         searchQuery,
-        isPlayerView,
+        isPlayerView: permissions.isPlayerView,
         includeSubRegions: includeNestedTags,
         eraFilterId,
+        folderFilterId,
       }),
-    [world, selectedTagIds, matchMode, searchQuery, isPlayerView, includeNestedTags, eraFilterId]
+    [
+      world,
+      selectedTagIds,
+      matchMode,
+      searchQuery,
+      permissions.isPlayerView,
+      includeNestedTags,
+      eraFilterId,
+      folderFilterId,
+    ]
   );
 
   const activeFocusTag = useMemo(() => {
@@ -110,16 +180,21 @@ export default function App() {
   const focusAnalytics = useMemo(
     () =>
       activeFocusTag
-        ? computeTagStoryAnalytics(activeFocusTag, world, isPlayerView)
+        ? computeTagStoryAnalytics(activeFocusTag, world, permissions.isPlayerView)
         : null,
-    [activeFocusTag, world, isPlayerView]
+    [activeFocusTag, world, permissions.isPlayerView]
   );
 
-  const totalAccessibleEvents = useMemo(
-    () =>
-      world.events.filter((e) => !(isPlayerView && e.visibility === 'dm_secret')).length,
-    [world.events, isPlayerView]
-  );
+  const totalAccessibleEvents = useMemo(() => {
+    const secretFolderIds = new Set(
+      world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
+    );
+    return world.events.filter(
+      (e) =>
+        !(permissions.isPlayerView && e.visibility === 'dm_secret') &&
+        !(permissions.isPlayerView && e.folderId && secretFolderIds.has(e.folderId))
+    ).length;
+  }, [world.events, world.folders, permissions.isPlayerView]);
 
   const exportScope = useMemo(() => {
     if (exportState.overrideTagId) {
@@ -128,9 +203,10 @@ export default function App() {
         selectedTagIds: [exportState.overrideTagId],
         matchMode: 'AND',
         searchQuery: '',
-        isPlayerView: false,
+        isPlayerView: permissions.isLockedPlayerFile,
         includeSubRegions: true,
         eraFilterId: 'all',
+        folderFilterId: 'all',
       });
       return {
         title: tag ? `${tag.name} Story Arc` : undefined,
@@ -142,25 +218,29 @@ export default function App() {
       .map((id) => tagMap.get(id)?.name)
       .filter((n): n is string => Boolean(n));
 
-    let title: string | undefined;
+    const parts: string[] = [];
+    if (folderFilterId !== 'all') {
+      const f = folderMap.get(folderFilterId);
+      if (f) parts.push(f.name);
+    }
     if (activeTagNames.length > 0) {
-      const joiner = matchMode === 'AND' ? ' + ' : ' / ';
-      title = activeTagNames.join(joiner);
+      parts.push(activeTagNames.join(matchMode === 'AND' ? ' + ' : ' / '));
     } else if (eraFilterId !== 'all') {
       const era = world.calendar.eras.find((e) => e.id === eraFilterId);
-      title = era ? `${era.name} (${era.abbreviation})` : undefined;
+      if (era) parts.push(`${era.name} (${era.abbreviation})`);
     }
 
     const eventsForExport = filterEvents(world, {
       selectedTagIds,
       matchMode,
       searchQuery,
-      isPlayerView: false,
+      isPlayerView: permissions.isLockedPlayerFile,
       includeSubRegions: includeNestedTags,
       eraFilterId,
+      folderFilterId,
     });
 
-    return { title, events: eventsForExport };
+    return { title: parts.length > 0 ? parts.join(' · ') : undefined, events: eventsForExport };
   }, [
     exportState.overrideTagId,
     selectedTagIds,
@@ -168,8 +248,11 @@ export default function App() {
     searchQuery,
     includeNestedTags,
     eraFilterId,
+    folderFilterId,
+    permissions.isLockedPlayerFile,
     world,
     tagMap,
+    folderMap,
   ]);
 
   // Handlers
@@ -191,6 +274,7 @@ export default function App() {
   };
 
   const handleNestTag = (childTagId: string, newParentTagId: string | undefined) => {
+    if (!canEditTags(permissions)) return;
     const child = tagMap.get(childTagId);
     if (!child || child.isSystemMajor) return;
     if (child.parentTagId === newParentTagId) return;
@@ -215,6 +299,86 @@ export default function App() {
     }
   };
 
+  const handleSaveFolder = (saved: LoreFolder) => {
+    if (!canManageFoldersAndPlayers(permissions)) return;
+    setWorld((prev) => {
+      const exists = prev.folders.some((f) => f.id === saved.id);
+      return {
+        ...prev,
+        folders: exists
+          ? prev.folders.map((f) => (f.id === saved.id ? saved : f))
+          : [...prev.folders, saved],
+        updatedAt: new Date().toISOString(),
+      };
+    });
+    setFolderModalState({ open: false, folder: null });
+    notify(`Saved folder "${saved.name}"`);
+  };
+
+  const handleDeleteFolder = (folderId: string) => {
+    if (!canManageFoldersAndPlayers(permissions)) return;
+    setWorld((prev) => ({
+      ...prev,
+      folders: prev.folders.filter((f) => f.id !== folderId),
+      events: prev.events.map((ev) =>
+        ev.folderId === folderId ? { ...ev, folderId: undefined } : ev
+      ),
+      updatedAt: new Date().toISOString(),
+    }));
+    if (folderFilterId === folderId) setFolderFilterId('all');
+    setFolderModalState({ open: false, folder: null });
+    notify('Folder deleted (events kept unfiled)');
+  };
+
+  const handleRenameFolder = (folderId: string, newName: string) => {
+    const folder = folderMap.get(folderId);
+    if (!folder || !canRenameFolder(folder, permissions)) {
+      notify('You do not have permission to rename this folder.');
+      return;
+    }
+    setWorld((prev) => ({
+      ...prev,
+      folders: prev.folders.map((f) =>
+        f.id === folderId ? { ...f, name: newName } : f
+      ),
+      updatedAt: new Date().toISOString(),
+    }));
+    notify(`Renamed folder to "${newName}"`);
+  };
+
+  const handleAddPlayer = (player: CampaignPlayer) => {
+    if (!canManageFoldersAndPlayers(permissions)) return;
+    setWorld((prev) => ({
+      ...prev,
+      players: [...prev.players, player],
+      updatedAt: new Date().toISOString(),
+    }));
+    notify(`Added player "${player.name}"`);
+  };
+
+  const handleDeletePlayer = (playerId: string) => {
+    if (!canManageFoldersAndPlayers(permissions)) return;
+    setWorld((prev) => ({
+      ...prev,
+      players: prev.players.filter((p) => p.id !== playerId),
+      folders: prev.folders.map((f) =>
+        f.ownerPlayerId === playerId ? { ...f, ownerPlayerId: undefined } : f
+      ),
+      updatedAt: new Date().toISOString(),
+    }));
+    if (activePlayerId === playerId) setActivePlayerId(null);
+    notify('Removed player');
+  };
+
+  const handleUpdateMapConfig = (next: WorldMapConfig) => {
+    if (!canEditMap(permissions)) return;
+    setWorld((prev) => ({
+      ...prev,
+      mapConfig: next,
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
   const handleSaveEvent = (saved: TimelineEvent) => {
     setWorld((prev) => {
       const exists = prev.events.some((e) => e.id === saved.id);
@@ -236,6 +400,13 @@ export default function App() {
       events: prev.events
         .filter((e) => e.id !== eventId)
         .map((e) => (e.parentEventId === eventId ? { ...e, parentEventId: undefined } : e)),
+      mapConfig: {
+        ...prev.mapConfig,
+        nodes: prev.mapConfig.nodes.map((n) => ({
+          ...n,
+          linkedEventIds: n.linkedEventIds.filter((id) => id !== eventId),
+        })),
+      },
       updatedAt: new Date().toISOString(),
     }));
     setEventDrawerState({ open: false, event: null });
@@ -258,6 +429,7 @@ export default function App() {
   };
 
   const handleSaveTag = (savedTag: Tag) => {
+    if (!canEditTags(permissions)) return;
     setWorld((prev) => {
       const exists = prev.tags.some((t) => t.id === savedTag.id);
       return {
@@ -273,6 +445,7 @@ export default function App() {
   };
 
   const handleQuickCreateTag = (tag: Tag) => {
+    if (!canEditTags(permissions)) return;
     setWorld((prev) => ({
       ...prev,
       tags: [...prev.tags, tag],
@@ -282,6 +455,7 @@ export default function App() {
   };
 
   const handleDeleteTag = (tagId: string) => {
+    if (!canEditTags(permissions)) return;
     setWorld((prev) => ({
       ...prev,
       tags: prev.tags
@@ -291,6 +465,13 @@ export default function App() {
         ...ev,
         tagIds: ev.tagIds.filter((id) => id !== tagId),
       })),
+      mapConfig: {
+        ...prev.mapConfig,
+        nodes: prev.mapConfig.nodes.map((n) => ({
+          ...n,
+          tagIds: n.tagIds.filter((id) => id !== tagId),
+        })),
+      },
       updatedAt: new Date().toISOString(),
     }));
     setSelectedTagIds((prev) => prev.filter((id) => id !== tagId));
@@ -311,10 +492,18 @@ export default function App() {
     }
   };
 
+  const userCanCreateEvent = canCreateEvent(world.folders, permissions);
+  const userCanExport = canExportTimeline(permissions);
+  const userCanOpenSettings = canOpenWorldSettings(permissions);
+  const lockedAssignedPlayer =
+    permissions.isLockedPlayerFile && world.accessControl?.assignedPlayerId
+      ? playerMap.get(world.accessControl.assignedPlayerId)
+      : undefined;
+
   return (
     <div
       className={`h-screen w-screen flex flex-col overflow-hidden bg-[#0b0e14] text-[#e8e3d5] ${
-        isPlayerView ? 'ring-inset ring-2 ring-[#14b8a6]/45' : ''
+        permissions.isPlayerView ? 'ring-inset ring-2 ring-[#14b8a6]/45' : ''
       }`}
     >
       {/* Top Studio Header */}
@@ -326,9 +515,16 @@ export default function App() {
           </div>
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
-            className="text-left min-w-0 group cursor-pointer"
-            title="Edit world name, eras, and custom calendar"
+            disabled={!userCanOpenSettings}
+            onClick={() => userCanOpenSettings && setSettingsOpen(true)}
+            className={`text-left min-w-0 group ${
+              userCanOpenSettings ? 'cursor-pointer' : 'cursor-default'
+            }`}
+            title={
+              userCanOpenSettings
+                ? 'Edit world name, eras, and custom calendar'
+                : world.name
+            }
           >
             <div className="flex items-center gap-2">
               <span className="font-display text-base sm:text-lg text-[#f8f2e4] truncate group-hover:text-[#f0cc7a] transition-colors">
@@ -338,69 +534,87 @@ export default function App() {
                 Otto
               </span>
             </div>
-            <p className="hidden xl:block text-[11px] text-[#7c88a0] truncate max-w-[260px]">
+            <p className="hidden xl:block text-[11px] text-[#7c88a0] truncate max-w-[240px]">
               {world.subtitle}
             </p>
           </button>
         </div>
 
-        {/* Center View Mode Switcher */}
+        {/* Center View Mode Switcher (4 Views!) */}
         <nav className="flex items-center rounded-xl bg-[#0b0f17] p-1 border border-[#232c40] shrink-0">
           {(
             [
-              { id: 'chronicle', label: 'Chronicle', icon: ScrollText },
-              { id: 'swimlanes', label: 'Swimlanes', icon: GitFork },
-              { id: 'dossier', label: 'Dossiers', icon: Users },
+              { id: 'chronicle', label: 'Chronicle', icon: ScrollText, enabled: true },
+              { id: 'swimlanes', label: 'Swimlanes', icon: GitFork, enabled: true },
+              {
+                id: 'map',
+                label: 'Node Map',
+                icon: MapIcon,
+                enabled: permissions.allowMapView,
+              },
+              { id: 'dossier', label: 'Dossiers', icon: Users, enabled: true },
             ] as const
-          ).map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setViewMode(id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
-                viewMode === id
-                  ? 'bg-[#1e273a] text-[#f8e6bd] shadow-xs ring-1 ring-[#d4a853]/35'
-                  : 'text-[#8c97ad] hover:text-[#e8e3d5]'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{label}</span>
-            </button>
-          ))}
+          )
+            .filter((item) => item.enabled)
+            .map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setViewMode(id)}
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                  viewMode === id
+                    ? 'bg-[#1e273a] text-[#f8e6bd] shadow-xs ring-1 ring-[#d4a853]/35'
+                    : 'text-[#8c97ad] hover:text-[#e8e3d5]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{label}</span>
+              </button>
+            ))}
         </nav>
 
-        {/* Right Controls: DM/Player View, Save/Load File, Export, New Event, Settings */}
+        {/* Right Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* DM vs Player View Switch */}
-          <div
-            className="inline-flex rounded-lg bg-[#0b0f17] p-0.5 border border-[#232c40]"
-            title="Preview what your players see (hides DM Secrets & swaps Myths)"
-          >
-            <button
-              type="button"
-              onClick={() => setIsPlayerView(false)}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                !isPlayerView
-                  ? 'bg-[#d4a853]/22 text-[#f8e6bd]'
-                  : 'text-[#8490a8] hover:text-[#dce2ee]'
-              }`}
+          {/* DM vs Player View Switch (or Locked Player Access Shield) */}
+          {canUnlockDmView(permissions) ? (
+            <div
+              className="inline-flex rounded-lg bg-[#0b0f17] p-0.5 border border-[#232c40]"
+              title="Preview what your players see (hides DM Secrets & enforces player restrictions)"
             >
-              <Shield className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">DM</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsPlayerView(true)}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                isPlayerView
-                  ? 'bg-[#0d9488]/28 text-[#99f6e4]'
-                  : 'text-[#8490a8] hover:text-[#dce2ee]'
-              }`}
+              <button
+                type="button"
+                onClick={() => setIsPlayerView(false)}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  !permissions.isPlayerView
+                    ? 'bg-[#d4a853]/22 text-[#f8e6bd]'
+                    : 'text-[#8490a8] hover:text-[#dce2ee]'
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">DM</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsPlayerView(true)}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  permissions.isPlayerView
+                    ? 'bg-[#0d9488]/28 text-[#99f6e4]'
+                    : 'text-[#8490a8] hover:text-[#dce2ee]'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Player</span>
+              </button>
+            </div>
+          ) : (
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0d9488]/20 border border-[#14b8a6]/50 text-[11px] font-semibold text-[#99f6e4]"
+              title={PLAYER_ACCESS_META[permissions.accessLevel].description}
             >
-              <Eye className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Player</span>
-            </button>
-          </div>
+              <Lock className="w-3 h-3 text-[#2dd4bf]" />
+              {PLAYER_ACCESS_META[permissions.accessLevel].shortLabel}
+            </span>
+          )}
 
           <button
             type="button"
@@ -412,16 +626,18 @@ export default function App() {
             <span className="hidden md:inline">Save / Load</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setExportState({ open: true })}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1a2234] hover:bg-[#232e46] border border-[#314060] text-xs font-medium text-[#e8e3d5] transition-colors cursor-pointer"
-          >
-            <Share2 className="w-3.5 h-3.5 text-[#d4a853]" />
-            <span className="hidden sm:inline">Export</span>
-          </button>
+          {userCanExport && (
+            <button
+              type="button"
+              onClick={() => setExportState({ open: true })}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1a2234] hover:bg-[#232e46] border border-[#314060] text-xs font-medium text-[#e8e3d5] transition-colors cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5 text-[#d4a853]" />
+              <span className="hidden sm:inline">Export</span>
+            </button>
+          )}
 
-          {!isPlayerView && (
+          {userCanCreateEvent && (
             <button
               type="button"
               onClick={() => setEventDrawerState({ open: true, event: null })}
@@ -432,31 +648,85 @@ export default function App() {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            title="World & Custom Calendar Settings"
-            className="p-1.5 rounded-lg bg-[#161c2a] hover:bg-[#212a3e] border border-[#283247] text-[#98a4bc] hover:text-white transition-colors cursor-pointer"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
+          {userCanOpenSettings && (
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              title="World & Custom Calendar Settings"
+              className="p-1.5 rounded-lg bg-[#161c2a] hover:bg-[#212a3e] border border-[#283247] text-[#98a4bc] hover:text-white transition-colors cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </header>
 
-      {/* Player View Banner */}
-      {isPlayerView && (
-        <div className="bg-[#0d9488]/18 border-b border-[#14b8a6]/35 px-4 py-1.5 flex items-center justify-between text-xs text-[#99f6e4] shrink-0">
-          <span className="inline-flex items-center gap-2">
-            <BookOpen className="w-3.5 h-3.5 text-[#2dd4bf]" />
-            <strong>Player Preview Active:</strong> DM Secret events &amp; secret notes are hidden, and Myth events show official rumors only.
-          </span>
-          <button
-            type="button"
-            onClick={() => setIsPlayerView(false)}
-            className="underline hover:text-white cursor-pointer font-medium"
-          >
-            Return to DM View
-          </button>
+      {/* Player View / Restricted Mode Banner */}
+      {permissions.isPlayerView && (
+        <div className="bg-[#0d9488]/18 border-b border-[#14b8a6]/35 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#99f6e4] shrink-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5">
+              {permissions.isLockedPlayerFile ? (
+                <Lock className="w-3.5 h-3.5 text-[#2dd4bf]" />
+              ) : (
+                <BookOpen className="w-3.5 h-3.5 text-[#2dd4bf]" />
+              )}
+              <strong>
+                {permissions.isLockedPlayerFile ? 'Player Restricted File:' : 'Player Preview:'}
+              </strong>{' '}
+              {PLAYER_ACCESS_META[permissions.accessLevel].label}
+            </span>
+
+            {/* Active Player Identity Selector */}
+            <div className="inline-flex items-center gap-1.5">
+              <UserCheck className="w-3.5 h-3.5 text-[#5eead4]" />
+              {lockedAssignedPlayer ? (
+                <span className="font-semibold text-[#e6fffb]">
+                  Player: {lockedAssignedPlayer.name}
+                </span>
+              ) : (
+                <select
+                  value={permissions.activePlayerId ?? ''}
+                  onChange={(e) => setActivePlayerId(e.target.value || null)}
+                  className="bg-[#0a1c1c] border border-[#14b8a6]/45 rounded px-2 py-0.5 text-[11px] text-[#e6fffb] cursor-pointer"
+                  title="Choose which player identity to act as (affects folder ownership permissions)"
+                >
+                  <option value="">Guest Player</option>
+                  {world.players.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      Acting as: {p.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {/* DM Simulation Access Level Switcher (only in DM preview, NOT locked files!) */}
+            {!permissions.isLockedPlayerFile && (
+              <select
+                value={simulatedAccessLevel}
+                onChange={(e) =>
+                  setSimulatedAccessLevel(e.target.value as PlayerAccessLevel)
+                }
+                className="bg-[#0a1c1c] border border-[#14b8a6]/45 rounded px-2 py-0.5 text-[11px] text-[#e6fffb] cursor-pointer"
+                title="Test different export access levels before sending to players"
+              >
+                <option value="read_only">Simulate: Read-Only</option>
+                <option value="folder_rename">Simulate: Permitted Folder Naming</option>
+                <option value="folder_contribute">Simulate: Owned Folder Contributor</option>
+              </select>
+            )}
+          </div>
+
+          {canUnlockDmView(permissions) && (
+            <button
+              type="button"
+              onClick={() => setIsPlayerView(false)}
+              className="underline hover:text-white cursor-pointer font-medium"
+            >
+              Return to DM View
+            </button>
+          )}
         </div>
       )}
 
@@ -469,8 +739,9 @@ export default function App() {
           matchMode={matchMode}
           includeNestedTags={includeNestedTags}
           eraFilterId={eraFilterId}
+          folderFilterId={folderFilterId}
           searchQuery={searchQuery}
-          isPlayerView={isPlayerView}
+          permissions={permissions}
           onToggleTag={handleToggleTag}
           onSetSelectedTags={(ids) => {
             setSelectedTagIds(ids);
@@ -480,6 +751,7 @@ export default function App() {
           onSetMatchMode={setMatchMode}
           onToggleIncludeNestedTags={() => setIncludeNestedTags((v) => !v)}
           onSetEraFilter={setEraFilterId}
+          onSetFolderFilter={setFolderFilterId}
           onSetSearchQuery={setSearchQuery}
           onCreateTag={(cat) =>
             setTagModalState({ open: true, tag: null, defaultCategory: cat ?? 'character' })
@@ -488,6 +760,9 @@ export default function App() {
             setTagModalState({ open: true, tag, defaultCategory: tag.category })
           }
           onNestTag={handleNestTag}
+          onCreateFolder={() => setFolderModalState({ open: true, folder: null })}
+          onEditFolder={(folder) => setFolderModalState({ open: true, folder })}
+          onRenameFolder={handleRenameFolder}
         />
 
         {/* Scrollable Primary Canvas */}
@@ -499,6 +774,25 @@ export default function App() {
                 Showing <strong className="text-[#f3ead6]">{visibleEvents.length}</strong> of{' '}
                 {totalAccessibleEvents} events
               </span>
+
+              {folderFilterId !== 'all' && folderMap.get(folderFilterId) && (
+                <>
+                  <span className="text-[#37435e]">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setFolderFilterId('all')}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#d4a853]/55 bg-[#d4a853]/18 text-[11px] font-medium text-[#f8e6bd] cursor-pointer"
+                    title="Clear folder filter"
+                  >
+                    <Folder
+                      className="w-3 h-3"
+                      style={{ color: folderMap.get(folderFilterId)!.color }}
+                    />
+                    {folderMap.get(folderFilterId)!.name}
+                    <X className="w-3 h-3 opacity-80" />
+                  </button>
+                </>
+              )}
 
               {selectedTagIds.length > 0 && (
                 <>
@@ -539,7 +833,7 @@ export default function App() {
               )}
             </div>
 
-            {selectedTagIds.length > 0 && (
+            {userCanExport && (selectedTagIds.length > 0 || folderFilterId !== 'all') && (
               <button
                 type="button"
                 onClick={() => setExportState({ open: true })}
@@ -551,12 +845,14 @@ export default function App() {
             )}
           </div>
 
-          {/* Story Focus Banner when following a Character / Region / Single Tag */}
-          {viewMode !== 'dossier' && focusAnalytics && (
+          {/* Story Focus Banner */}
+          {viewMode !== 'dossier' && viewMode !== 'map' && focusAnalytics && (
             <div className={viewMode === 'chronicle' ? 'max-w-4xl mx-auto' : 'max-w-6xl mx-auto'}>
               <StoryFocusBanner
                 analytics={focusAnalytics}
                 selectedTagIds={selectedTagIds}
+                canEditTags={canEditTags(permissions)}
+                canExport={userCanExport}
                 onToggleFilterTag={handleToggleTag}
                 onEditTag={(tag) =>
                   setTagModalState({ open: true, tag, defaultCategory: tag.category })
@@ -577,13 +873,11 @@ export default function App() {
               events={visibleEvents}
               selectedTagIds={selectedTagIds}
               focusedTag={activeFocusTag}
-              isPlayerView={isPlayerView}
+              isPlayerView={permissions.isPlayerView}
+              canCreateEvents={userCanCreateEvent}
               onSelectEvent={(ev) => setEventDrawerState({ open: true, event: ev })}
               onToggleTag={handleToggleTag}
-              onCreateEvent={() => {
-                setIsPlayerView(false);
-                setEventDrawerState({ open: true, event: null });
-              }}
+              onCreateEvent={() => setEventDrawerState({ open: true, event: null })}
               onJumpToEvent={handleJumpToEvent}
             />
           )}
@@ -593,9 +887,24 @@ export default function App() {
               <SwimlanesView
                 world={world}
                 events={visibleEvents}
-                isPlayerView={isPlayerView}
+                isPlayerView={permissions.isPlayerView}
                 onSelectEvent={(ev) => setEventDrawerState({ open: true, event: ev })}
                 onFocusTagStory={handleFocusTagStory}
+              />
+            </div>
+          )}
+
+          {viewMode === 'map' && permissions.allowMapView && (
+            <div className="max-w-7xl mx-auto">
+              <MapNodeView
+                world={world}
+                events={visibleEvents}
+                isPlayerView={permissions.isPlayerView}
+                canEditMap={canEditMap(permissions)}
+                onUpdateMapConfig={handleUpdateMapConfig}
+                onSelectEvent={(ev) => setEventDrawerState({ open: true, event: ev })}
+                onToggleTag={handleToggleTag}
+                onNotify={notify}
               />
             </div>
           )}
@@ -603,7 +912,9 @@ export default function App() {
           {viewMode === 'dossier' && (
             <DossierView
               world={world}
-              isPlayerView={isPlayerView}
+              isPlayerView={permissions.isPlayerView}
+              canEditTags={canEditTags(permissions)}
+              canExport={userCanExport}
               onFocusTagStory={handleFocusTagStory}
               onSelectEvent={(ev) => setEventDrawerState({ open: true, event: ev })}
               onEditTag={(tag) =>
@@ -626,7 +937,8 @@ export default function App() {
           world={world}
           event={eventDrawerState.event}
           defaultTagIds={selectedTagIds}
-          isPlayerView={isPlayerView}
+          defaultFolderId={folderFilterId !== 'all' ? folderFilterId : undefined}
+          permissions={permissions}
           onSave={handleSaveEvent}
           onDelete={handleDeleteEvent}
           onDuplicate={handleDuplicateEvent}
@@ -636,8 +948,21 @@ export default function App() {
         />
       )}
 
-      {/* Tag Create/Edit Modal */}
-      {tagModalState.open && (
+      {/* Folder & Player Ownership Modal (DM Only) */}
+      {folderModalState.open && canManageFoldersAndPlayers(permissions) && (
+        <FolderModal
+          existingFolder={folderModalState.folder}
+          players={world.players}
+          onSaveFolder={handleSaveFolder}
+          onDeleteFolder={handleDeleteFolder}
+          onAddPlayer={handleAddPlayer}
+          onDeletePlayer={handleDeletePlayer}
+          onClose={() => setFolderModalState({ open: false, folder: null })}
+        />
+      )}
+
+      {/* Tag Create/Edit Modal (DM Only) */}
+      {tagModalState.open && canEditTags(permissions) && (
         <TagModal
           existingTag={tagModalState.tag}
           defaultCategory={tagModalState.defaultCategory}
@@ -656,12 +981,19 @@ export default function App() {
           world={world}
           filteredEvents={exportScope.events}
           filterScopeTitle={exportScope.title}
+          permissions={permissions}
           onReplaceWorld={(incoming) => {
             setWorld(incoming);
             setSelectedTagIds([]);
             setFocusedTagId(null);
             setEraFilterId('all');
+            setFolderFilterId('all');
             setSearchQuery('');
+            if (incoming.accessControl?.assignedPlayerId) {
+              setActivePlayerId(incoming.accessControl.assignedPlayerId);
+            } else {
+              setActivePlayerId(incoming.players[0]?.id ?? null);
+            }
             notify(`Loaded timeline "${incoming.name}"`);
           }}
           onMergeWorld={(merged, msg) => {
@@ -673,8 +1005,8 @@ export default function App() {
         />
       )}
 
-      {/* World & Calendar Settings Modal */}
-      {settingsOpen && (
+      {/* World & Calendar Settings Modal (DM Only) */}
+      {settingsOpen && userCanOpenSettings && (
         <WorldSettingsModal
           world={world}
           onUpdateWorld={(updated) => {
@@ -682,11 +1014,14 @@ export default function App() {
             notify('World & calendar settings saved');
           }}
           onResetDemo={() => {
-            setWorld(createDemoWorld());
+            const demo = createDemoWorld();
+            setWorld(demo);
             setSelectedTagIds([]);
             setFocusedTagId(null);
             setEraFilterId('all');
+            setFolderFilterId('all');
             setSearchQuery('');
+            setActivePlayerId(demo.players[0]?.id ?? null);
             notify('Restored demo world "The Shattered Marches"');
           }}
           onCreateBlankWorld={() => {
@@ -694,7 +1029,9 @@ export default function App() {
             setSelectedTagIds([]);
             setFocusedTagId(null);
             setEraFilterId('all');
+            setFolderFilterId('all');
             setSearchQuery('');
+            setActivePlayerId(null);
             notify('Created a fresh blank world');
           }}
           onClose={() => setSettingsOpen(false)}
@@ -702,11 +1039,12 @@ export default function App() {
       )}
 
       {/* Export & Share Modal */}
-      {exportState.open && (
+      {exportState.open && userCanExport && (
         <ExportModal
           world={world}
           events={exportScope.events}
           scopeTitle={exportScope.title}
+          isLockedPlayerMode={permissions.isLockedPlayerFile}
           onSaveWebhookUrl={(url) =>
             setWorld((prev) => ({
               ...prev,

@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Copy,
   Eye,
   EyeOff,
+  Folder,
   GitBranch,
   HelpCircle,
+  ImagePlus,
   Lock,
   MapPin,
   Plus,
@@ -22,13 +24,23 @@ import {
 } from '../types';
 import { formatDateRange } from '../utils/calendar';
 import { getEffectiveSummary } from '../utils/filtering';
+import { processUploadedImage } from '../utils/images';
+import {
+  canEditEvent,
+  canEditTags,
+  canUnlockDmView,
+  getEditableFoldersForCurrentUser,
+  isDm,
+  type PermissionContext,
+} from '../utils/permissions';
 import { CategoryIcon, TagPill } from './TagPill';
 
 interface EventDrawerProps {
   world: WorldProject;
-  event: TimelineEvent | null; // null === creating new event
+  event: TimelineEvent | null;
   defaultTagIds?: string[];
-  isPlayerView: boolean;
+  defaultFolderId?: string;
+  permissions: PermissionContext;
   onSave: (event: TimelineEvent) => void;
   onDelete: (eventId: string) => void;
   onDuplicate: (event: TimelineEvent) => void;
@@ -43,7 +55,8 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
   world,
   event,
   defaultTagIds = [],
-  isPlayerView,
+  defaultFolderId,
+  permissions,
   onSave,
   onDelete,
   onDuplicate,
@@ -51,11 +64,30 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
   onSwitchToDmView,
   onClose,
 }) => {
+  const userIsDm = isDm(permissions);
+  const editableFolders = useMemo(
+    () => getEditableFoldersForCurrentUser(world.folders, permissions),
+    [world.folders, permissions]
+  );
+
+  const canModifyThisEvent = event
+    ? canEditEvent(event, world.folders, permissions)
+    : userIsDm || editableFolders.length > 0;
+
   const defaultEraId = world.calendar.eras[1]?.id ?? world.calendar.eras[0]?.id ?? 'era-1';
+  const initialFolderId =
+    event?.folderId ??
+    (defaultFolderId &&
+    editableFolders.some((f) => f.id === defaultFolderId)
+      ? defaultFolderId
+      : !userIsDm
+        ? editableFolders[0]?.id ?? ''
+        : '');
 
   const [title, setTitle] = useState(event?.title ?? '');
   const [subtitle, setSubtitle] = useState(event?.subtitle ?? '');
   const [locationNote, setLocationNote] = useState(event?.locationNote ?? '');
+  const [folderId, setFolderId] = useState(initialFolderId);
   const [visibility, setVisibility] = useState<EventVisibility>(
     event?.visibility ?? 'public'
   );
@@ -71,16 +103,26 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
   const [summary, setSummary] = useState(event?.summary ?? '');
   const [mythSummary, setMythSummary] = useState(event?.mythSummary ?? '');
   const [dmNotes, setDmNotes] = useState(event?.dmNotes ?? '');
+  const [imageUrl, setImageUrl] = useState(event?.imageUrl ?? '');
+  const [imageCaption, setImageCaption] = useState(event?.imageCaption ?? '');
+  const [imgError, setImgError] = useState<string | null>(null);
+  const imgInputRef = useRef<HTMLInputElement>(null);
 
-  // Inline quick-tag creator state
   const [newTagName, setNewTagName] = useState('');
   const [newTagCategory, setNewTagCategory] = useState<TagCategory>('character');
 
   const tagMap = useMemo(() => new Map(world.tags.map((t) => [t.id, t])), [world.tags]);
+  const folderMap = useMemo(
+    () => new Map(world.folders.map((f) => [f.id, f])),
+    [world.folders]
+  );
 
   const parentCandidates = useMemo(
-    () => world.events.filter((e) => e.id !== event?.id),
-    [world.events, event?.id]
+    () =>
+      world.events.filter(
+        (e) => e.id !== event?.id && !(permissions.isPlayerView && e.visibility === 'dm_secret')
+      ),
+    [world.events, event?.id, permissions.isPlayerView]
   );
 
   const toggleTagId = (id: string) => {
@@ -89,7 +131,24 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
     );
   };
 
+  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImgError(null);
+    try {
+      const dataUrl = await processUploadedImage(file, {
+        maxWidth: 960,
+        maxHeight: 640,
+      });
+      setImageUrl(dataUrl);
+    } catch (err) {
+      setImgError(err instanceof Error ? err.message : 'Failed to process image.');
+    }
+    e.target.value = '';
+  };
+
   const handleInlineCreateTag = () => {
+    if (!canEditTags(permissions)) return;
     const trimmed = newTagName.trim();
     if (!trimmed) return;
     const created: Tag = {
@@ -107,14 +166,15 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || !canModifyThisEvent) return;
 
     const saved: TimelineEvent = {
       id: event?.id ?? `evt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       title: title.trim(),
       subtitle: subtitle.trim() || undefined,
       locationNote: locationNote.trim() || undefined,
-      visibility,
+      folderId: folderId || undefined,
+      visibility: userIsDm ? visibility : 'public',
       startDate: {
         ...startDate,
         year: Number(startDate.year) || 1,
@@ -132,15 +192,18 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
       parentEventId: parentEventId || undefined,
       tagIds,
       summary: summary.trim(),
-      mythSummary: visibility === 'myth' ? mythSummary.trim() || undefined : undefined,
-      dmNotes: dmNotes.trim() || undefined,
+      mythSummary:
+        userIsDm && visibility === 'myth' ? mythSummary.trim() || undefined : undefined,
+      dmNotes: userIsDm ? dmNotes.trim() || undefined : event?.dmNotes,
+      imageUrl: imageUrl.trim() || undefined,
+      imageCaption: imageUrl.trim() ? imageCaption.trim() || undefined : undefined,
     };
 
     onSave(saved);
   };
 
-  // Player Read-Only Lore Inspection Mode
-  if (isPlayerView && event) {
+  // Read-Only Lore Inspection Mode (for Restricted Players or Player Preview on non-owned events)
+  if (!canModifyThisEvent && event) {
     const { text, isMythVersion } = getEffectiveSummary(event, true);
     const evTags = event.tagIds
       .map((id) => tagMap.get(id))
@@ -148,6 +211,7 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
     const parent = event.parentEventId
       ? world.events.find((e) => e.id === event.parentEventId)
       : undefined;
+    const folder = event.folderId ? folderMap.get(event.folderId) : undefined;
 
     return (
       <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs">
@@ -155,7 +219,7 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
           <div className="px-5 py-4 border-b border-[#222a3c] flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#5eead4] bg-[#0d9488]/15 border border-[#0d9488]/40 px-2.5 py-1 rounded-full">
               <Eye className="w-3.5 h-3.5" />
-              Player Lore Record
+              Player Lore Record (Read-Only)
             </span>
             <button
               type="button"
@@ -167,6 +231,21 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
           </div>
 
           <div className="flex-1 overflow-y-auto p-6 space-y-5">
+            {event.imageUrl && (
+              <figure className="rounded-xl overflow-hidden border border-[#27324a] bg-[#0b0e15]">
+                <img
+                  src={event.imageUrl}
+                  alt={event.imageCaption || event.title}
+                  className="w-full max-h-60 object-cover"
+                />
+                {event.imageCaption && (
+                  <figcaption className="px-3 py-1.5 text-[11px] text-[#98a4bc] italic border-t border-[#1e2638]">
+                    {event.imageCaption}
+                  </figcaption>
+                )}
+              </figure>
+            )}
+
             <div>
               <div className="font-mono-num text-xs font-semibold text-[#d4a853] mb-1">
                 {formatDateRange(event.startDate, event.endDate, world.calendar, 'standard')}
@@ -177,8 +256,14 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
               )}
             </div>
 
-            {(event.locationNote || parent) && (
+            {(event.locationNote || parent || folder) && (
               <div className="flex flex-wrap gap-3 text-xs text-[#a9b4c9]">
+                {folder && folder.visibility !== 'dm_secret' && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Folder className="w-3.5 h-3.5" style={{ color: folder.color }} />
+                    {folder.name}
+                  </span>
+                )}
                 {event.locationNote && (
                   <span className="inline-flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-[#d4a853]" />
@@ -219,16 +304,25 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
           </div>
 
           <div className="px-5 py-3.5 border-t border-[#222a3c] bg-[#0e121b] flex items-center justify-between">
-            <span className="text-xs text-[#838fa6]">
-              Switch to DM View to edit or inspect secrets.
-            </span>
-            <button
-              type="button"
-              onClick={onSwitchToDmView}
-              className="px-3 py-1.5 rounded-lg bg-[#1d2536] hover:bg-[#273248] border border-[#344260] text-xs font-medium text-[#f3d48c] cursor-pointer"
-            >
-              Switch to DM View
-            </button>
+            {canUnlockDmView(permissions) ? (
+              <>
+                <span className="text-xs text-[#838fa6]">
+                  Editing is disabled in Player View.
+                </span>
+                <button
+                  type="button"
+                  onClick={onSwitchToDmView}
+                  className="px-3 py-1.5 rounded-lg bg-[#1d2536] hover:bg-[#273248] border border-[#344260] text-xs font-medium text-[#f3d48c] cursor-pointer"
+                >
+                  Switch to DM View
+                </button>
+              </>
+            ) : (
+              <span className="text-xs text-[#7f8ba3] inline-flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-[#5eead4]" />
+                Read-only player chronicle — editing restricted by DM.
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -245,7 +339,9 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
               {event ? 'Edit Chronicle Event' : 'Chronicle New Event'}
             </h2>
             <p className="text-[11px] text-[#8490a8]">
-              Tag characters, regions, nations, or mark as Major world lore.
+              {userIsDm
+                ? 'Tag characters, regions, assign a folder, or import scene artwork.'
+                : 'Player Contributor: adding/editing public lore inside your owned folder.'}
             </p>
           </div>
           <button
@@ -258,8 +354,68 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
         </div>
 
         {/* Form Body */}
-        <form id="event-editor-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
-          {/* Title & Subtitle */}
+        <form
+          id="event-editor-form"
+          onSubmit={handleSubmit}
+          className="flex-1 overflow-y-auto p-5 space-y-4"
+        >
+          {/* Event Image Upload */}
+          <div className="rounded-xl border border-[#242d40] bg-[#0e121b] p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#9ea8bc]">
+                Event Illustration / Image (Optional)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => imgInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#1d2536] hover:bg-[#273248] border border-[#323e57] text-[11px] text-[#f3d48c] cursor-pointer"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  {imageUrl ? 'Replace Image' : 'Import Image'}
+                </button>
+                {imageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImageUrl('');
+                      setImageCaption('');
+                    }}
+                    className="px-2 py-1 rounded-md text-[11px] text-[#f87171] hover:bg-[#f87171]/15 cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              <input
+                ref={imgInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleImageFileChange}
+                className="hidden"
+              />
+            </div>
+
+            {imageUrl && (
+              <div className="space-y-2">
+                <img
+                  src={imageUrl}
+                  alt={imageCaption || title || 'Event preview'}
+                  className="w-full max-h-44 object-cover rounded-lg border border-[#29344d]"
+                />
+                <input
+                  type="text"
+                  value={imageCaption}
+                  onChange={(e) => setImageCaption(e.target.value)}
+                  placeholder="Optional image caption (e.g. 'The Iron Wolves crossing Sunbridge at dawn')"
+                  className="w-full px-2.5 py-1.5 rounded-md bg-[#161c2a] border border-[#2a344a] text-xs text-[#e8e3d5] placeholder-[#606c84] focus:outline-none focus:border-[#d4a853]"
+                />
+              </div>
+            )}
+            {imgError && <p className="text-[11px] text-[#f87171]">{imgError}</p>}
+          </div>
+
+          {/* Title, Subtitle, Location & Folder */}
           <div className="space-y-3">
             <div>
               <label className="block text-xs font-medium text-[#b8c1d4] mb-1">
@@ -302,6 +458,28 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
                 />
               </div>
             </div>
+
+            {/* Lore Folder Dropdown */}
+            {editableFolders.length > 0 && (
+              <div>
+                <label className="block text-xs font-medium text-[#b8c1d4] mb-1">
+                  Lore Folder
+                </label>
+                <select
+                  value={folderId}
+                  onChange={(e) => setFolderId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-[#0c1018] border border-[#2b3449] text-xs text-[#f3ede0] focus:outline-none focus:border-[#d4a853]"
+                >
+                  {userIsDm && <option value="">Unfiled (No Folder)</option>}
+                  {editableFolders.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                      {f.visibility === 'dm_secret' ? ' (DM Secret)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Custom Calendar Date Picker */}
@@ -392,7 +570,6 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
               </div>
             </div>
 
-            {/* Optional End Date Toggle */}
             <div className="pt-1 border-t border-[#1c2333]">
               <label className="inline-flex items-center gap-2 text-xs text-[#b8c1d4] cursor-pointer">
                 <input
@@ -481,14 +658,15 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
           {/* Sub-Branching Parent Event */}
           <div>
             <label className="block text-xs font-medium text-[#b8c1d4] mb-1">
-              Parent Event / War Arc <span className="text-[#6d788f]">(Optional sub-branch link)</span>
+              Parent Event / War Arc{' '}
+              <span className="text-[#6d788f]">(Optional sub-branch link)</span>
             </label>
             <select
               value={parentEventId}
               onChange={(e) => setParentEventId(e.target.value)}
               className="w-full px-3 py-2 rounded-lg bg-[#0c1018] border border-[#2b3449] text-xs text-[#f3ede0] focus:outline-none focus:border-[#d4a853]"
             >
-              <option value="">None (Standalone / Top-level Event)</option>
+              <option value="">None (Standalone / Auto-nest by overlapping dates)</option>
               {parentCandidates.map((cand) => (
                 <option key={cand.id} value={cand.id}>
                   {cand.title}
@@ -497,14 +675,14 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
             </select>
           </div>
 
-          {/* Multi-Tag Association Picker + Quick Inline Create */}
+          {/* Multi-Tag Association Picker */}
           <div className="rounded-xl border border-[#242d40] bg-[#0e121b] p-3.5 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[#d4a853]">
                 Associated Tags ({tagIds.length})
               </span>
               <span className="text-[10px] text-[#7c879d]">
-                Click tags to associate Characters, Regions, Nations, or Major scope
+                Associate Characters, Regions, Nations, or Major scope
               </span>
             </div>
 
@@ -533,10 +711,18 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
                             }}
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium transition-all cursor-pointer hover:brightness-120"
                           >
-                            <span
-                              className="w-2 h-2 rounded-full"
-                              style={{ backgroundColor: tag.color }}
-                            />
+                            {tag.imageUrl ? (
+                              <img
+                                src={tag.imageUrl}
+                                alt={tag.name}
+                                className="w-3.5 h-3.5 rounded-full object-cover"
+                              />
+                            ) : (
+                              <span
+                                className="w-2 h-2 rounded-full"
+                                style={{ backgroundColor: tag.color }}
+                              />
+                            )}
                             {tag.name}
                           </button>
                         );
@@ -547,94 +733,97 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
               })}
             </div>
 
-            {/* Inline Quick-Create Tag */}
-            <div className="pt-2.5 border-t border-[#1e2638] flex flex-wrap gap-1.5">
-              <input
-                type="text"
-                value={newTagName}
-                onChange={(e) => setNewTagName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleInlineCreateTag();
-                  }
-                }}
-                placeholder="Quick-create new tag (e.g. General Otto)..."
-                className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-md bg-[#161c2a] border border-[#2a344a] text-xs text-[#f3ede0] placeholder-[#606c84] focus:outline-none focus:border-[#d4a853]"
-              />
-              <select
-                value={newTagCategory}
-                onChange={(e) => setNewTagCategory(e.target.value as TagCategory)}
-                className="px-2 py-1.5 rounded-md bg-[#161c2a] border border-[#2a344a] text-xs text-[#d6dce8]"
-              >
-                <option value="character">Character</option>
-                <option value="region">Region</option>
-                <option value="faction">Faction</option>
-                <option value="theme">Arc / Relic</option>
-                <option value="major">Major</option>
-              </select>
-              <button
-                type="button"
-                onClick={handleInlineCreateTag}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#232d42] hover:bg-[#2d3a55] border border-[#3a4a6b] text-xs font-medium text-[#f3d48c] cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add
-              </button>
-            </div>
+            {canEditTags(permissions) && (
+              <div className="pt-2.5 border-t border-[#1e2638] flex flex-wrap gap-1.5">
+                <input
+                  type="text"
+                  value={newTagName}
+                  onChange={(e) => setNewTagName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleInlineCreateTag();
+                    }
+                  }}
+                  placeholder="Quick-create new tag (e.g. General Otto)..."
+                  className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-md bg-[#161c2a] border border-[#2a344a] text-xs text-[#f3ede0] placeholder-[#606c84] focus:outline-none focus:border-[#d4a853]"
+                />
+                <select
+                  value={newTagCategory}
+                  onChange={(e) => setNewTagCategory(e.target.value as TagCategory)}
+                  className="px-2 py-1.5 rounded-md bg-[#161c2a] border border-[#2a344a] text-xs text-[#d6dce8]"
+                >
+                  <option value="character">Character</option>
+                  <option value="region">Region</option>
+                  <option value="faction">Faction</option>
+                  <option value="theme">Arc / Relic</option>
+                  <option value="major">Major</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleInlineCreateTag}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#232d42] hover:bg-[#2d3a55] border border-[#3a4a6b] text-xs font-medium text-[#f3d48c] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add
+                </button>
+              </div>
+            )}
           </div>
 
-          {/* Visibility Mode */}
-          <div>
-            <label className="block text-xs font-medium text-[#b8c1d4] mb-1.5">
-              Player Visibility &amp; Spoiler Layer
-            </label>
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  { id: 'public', label: 'Public Lore', icon: Eye, desc: 'Shown to everyone' },
-                  {
-                    id: 'myth',
-                    label: 'Myth vs. Truth',
-                    icon: HelpCircle,
-                    desc: 'Players see rumor',
-                  },
-                  {
-                    id: 'dm_secret',
-                    label: 'DM Secret',
-                    icon: EyeOff,
-                    desc: 'Hidden from players',
-                  },
-                ] as const
-              ).map(({ id, label, icon: Icon, desc }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setVisibility(id)}
-                  className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
-                    visibility === id
-                      ? id === 'dm_secret'
-                        ? 'bg-[#a855f7]/20 border-[#a855f7]/70 text-[#e9d5ff]'
-                        : id === 'myth'
-                          ? 'bg-[#f59e0b]/18 border-[#f59e0b]/70 text-[#fde68a]'
-                          : 'bg-[#0d9488]/18 border-[#0d9488]/70 text-[#99f6e4]'
-                      : 'bg-[#0e121b] border-[#252e42] text-[#98a3b8] hover:border-[#374461]'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 text-xs font-semibold">
-                    <Icon className="w-3.5 h-3.5" />
-                    {label}
-                  </div>
-                  <div className="text-[10px] opacity-75 mt-0.5">{desc}</div>
-                </button>
-              ))}
+          {/* Visibility Mode (DM only) */}
+          {userIsDm && (
+            <div>
+              <label className="block text-xs font-medium text-[#b8c1d4] mb-1.5">
+                Player Visibility &amp; Spoiler Layer
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'public', label: 'Public Lore', icon: Eye, desc: 'Shown to everyone' },
+                    {
+                      id: 'myth',
+                      label: 'Myth vs. Truth',
+                      icon: HelpCircle,
+                      desc: 'Players see rumor',
+                    },
+                    {
+                      id: 'dm_secret',
+                      label: 'DM Secret',
+                      icon: EyeOff,
+                      desc: 'Hidden from players',
+                    },
+                  ] as const
+                ).map(({ id, label, icon: Icon, desc }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setVisibility(id)}
+                    className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                      visibility === id
+                        ? id === 'dm_secret'
+                          ? 'bg-[#a855f7]/20 border-[#a855f7]/70 text-[#e9d5ff]'
+                          : id === 'myth'
+                            ? 'bg-[#f59e0b]/18 border-[#f59e0b]/70 text-[#fde68a]'
+                            : 'bg-[#0d9488]/18 border-[#0d9488]/70 text-[#99f6e4]'
+                        : 'bg-[#0e121b] border-[#252e42] text-[#98a3b8] hover:border-[#374461]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <Icon className="w-3.5 h-3.5" />
+                      {label}
+                    </div>
+                    <div className="text-[10px] opacity-75 mt-0.5">{desc}</div>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Lore Text Fields */}
           <div>
             <label className="block text-xs font-medium text-[#b8c1d4] mb-1">
-              {visibility === 'myth'
+              {userIsDm && visibility === 'myth'
                 ? 'True History (Shown in DM View)'
                 : 'Chronicle Description'}
             </label>
@@ -647,7 +836,7 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
             />
           </div>
 
-          {visibility === 'myth' && (
+          {userIsDm && visibility === 'myth' && (
             <div>
               <label className="block text-xs font-medium text-[#fcd34d] mb-1">
                 Official Myth / Rumor (Shown in Player View &amp; Player Exports)
@@ -662,25 +851,27 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
             </div>
           )}
 
-          <div>
-            <label className="flex items-center gap-1.5 text-xs font-medium text-[#d8b4fe] mb-1">
-              <Lock className="w-3.5 h-3.5 text-[#c084fc]" />
-              DM Secret Notes (Always stripped in Player View &amp; Safe Discord Exports)
-            </label>
-            <textarea
-              rows={2}
-              value={dmNotes}
-              onChange={(e) => setDmNotes(e.target.value)}
-              placeholder="Hidden motives, campaign hooks, secret conspiracies..."
-              className="w-full px-3 py-2 rounded-lg bg-[#171222] border border-[#a855f7]/35 text-xs text-[#e5d5f8] placeholder-[#7a6494] focus:outline-none focus:border-[#c084fc]"
-            />
-          </div>
+          {userIsDm && (
+            <div>
+              <label className="flex items-center gap-1.5 text-xs font-medium text-[#d8b4fe] mb-1">
+                <Lock className="w-3.5 h-3.5 text-[#c084fc]" />
+                DM Secret Notes (Always stripped in Player View &amp; Safe Exports)
+              </label>
+              <textarea
+                rows={2}
+                value={dmNotes}
+                onChange={(e) => setDmNotes(e.target.value)}
+                placeholder="Hidden motives, campaign hooks, secret conspiracies..."
+                className="w-full px-3 py-2 rounded-lg bg-[#171222] border border-[#a855f7]/35 text-xs text-[#e5d5f8] placeholder-[#7a6494] focus:outline-none focus:border-[#c084fc]"
+              />
+            </div>
+          )}
         </form>
 
         {/* Footer Actions */}
         <div className="px-5 py-3.5 border-t border-[#222a3c] bg-[#0e121b] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1">
-            {event && (
+            {event && userIsDm && (
               <>
                 <button
                   type="button"

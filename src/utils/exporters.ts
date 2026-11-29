@@ -1,4 +1,10 @@
-import type { HandoutTheme, Tag, TimelineEvent, WorldProject } from '../types';
+import type {
+  HandoutTheme,
+  PlayerAccessControl,
+  Tag,
+  TimelineEvent,
+  WorldProject,
+} from '../types';
 import { formatDateRange, getEraById, sortEventsChronologically } from './calendar';
 import { getEffectiveSummary } from './filtering';
 
@@ -37,6 +43,8 @@ export interface SanitizedExportEvent {
   isMajor: boolean;
   isSpan: boolean;
   visibility: TimelineEvent['visibility'];
+  imageUrl?: string;
+  imageCaption?: string;
 }
 
 export function prepareExportEvents(
@@ -49,9 +57,16 @@ export function prepareExportEvents(
   const majorTagIds = new Set(
     world.tags.filter((t) => t.category === 'major' || t.isSystemMajor).map((t) => t.id)
   );
+  const secretFolderIds = new Set(
+    world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
+  );
 
   const sorted = sortEventsChronologically(
-    events.filter((e) => !(playerSafe && e.visibility === 'dm_secret')),
+    events.filter(
+      (e) =>
+        !(playerSafe && e.visibility === 'dm_secret') &&
+        !(playerSafe && e.folderId && secretFolderIds.has(e.folderId))
+    ),
     world.calendar
   );
 
@@ -88,6 +103,8 @@ export function prepareExportEvents(
       isMajor: ev.tagIds.some((id) => majorTagIds.has(id)),
       isSpan: Boolean(ev.endDate),
       visibility: playerSafe && ev.visibility === 'myth' ? 'public' : ev.visibility,
+      imageUrl: ev.imageUrl,
+      imageCaption: ev.imageCaption,
     };
   });
 }
@@ -404,18 +421,27 @@ export function generateSanitizedJson(
 }
 
 /**
- * Generates a full re-uploadable `.otto.json` timeline file for the filtered slice
- * (respecting Player-Safe stripping if toggled on, so a DM can send a sanitized
- * regional `.otto.json` file that players can upload into Otto themselves!).
+ * Generates a full re-uploadable `.otto.json` timeline file for the filtered slice.
+ * When `playerSafe` is true or `accessControl` is provided, strictly strips DM secrets,
+ * DM-secret folders, DM-secret map nodes, and embeds DM-defined player access restrictions!
  */
 export function buildShareableWorldFile(
   world: WorldProject,
   events: TimelineEvent[],
   playerSafe: boolean,
-  scopeTitle?: string
+  scopeTitle?: string,
+  accessControl?: PlayerAccessControl
 ): WorldProject {
+  const secretFolderIds = new Set(
+    world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
+  );
+
   const safeEvents = events
-    .filter((ev) => !(playerSafe && ev.visibility === 'dm_secret'))
+    .filter(
+      (ev) =>
+        !(playerSafe && ev.visibility === 'dm_secret') &&
+        !(playerSafe && ev.folderId && secretFolderIds.has(ev.folderId))
+    )
     .map((ev) => {
       if (!playerSafe) return ev;
       const { text } = getEffectiveSummary(ev, true);
@@ -427,6 +453,8 @@ export function buildShareableWorldFile(
         visibility: 'public' as const,
       };
     });
+
+  const safeEventIds = new Set(safeEvents.map((e) => e.id));
 
   const usedTagIds = new Set<string>();
   for (const ev of safeEvents) {
@@ -442,13 +470,43 @@ export function buildShareableWorldFile(
     }
   }
 
+  const safeFolders = playerSafe
+    ? world.folders.filter((f) => f.visibility !== 'dm_secret')
+    : world.folders;
+
+  const safeNodes = world.mapConfig.nodes
+    .filter((n) => !(playerSafe && n.visibility === 'dm_secret'))
+    .map((n) => ({
+      ...n,
+      dmNotes: playerSafe ? undefined : n.dmNotes,
+      linkedEventIds: n.linkedEventIds.filter((id) => safeEventIds.has(id)),
+    }));
+  const safeNodeIds = new Set(safeNodes.map((n) => n.id));
+  const safeEdges = world.mapConfig.edges.filter(
+    (ed) => safeNodeIds.has(ed.fromNodeId) && safeNodeIds.has(ed.toNodeId)
+  );
+
   const isFullWorld = events.length === world.events.length && !playerSafe;
   return {
     ...world,
     name: scopeTitle && !isFullWorld ? `${world.name} (${scopeTitle})` : world.name,
     discordWebhookUrl: playerSafe ? undefined : world.discordWebhookUrl,
+    folders: safeFolders,
     tags: isFullWorld ? world.tags : world.tags.filter((t) => usedTagIds.has(t.id)),
     events: safeEvents,
+    mapConfig: {
+      ...world.mapConfig,
+      nodes: safeNodes,
+      edges: safeEdges,
+    },
+    accessControl: accessControl ?? (playerSafe
+      ? {
+          lockedToPlayerMode: true,
+          accessLevel: 'read_only',
+          allowPlayerExports: true,
+          allowMapView: true,
+        }
+      : undefined),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -762,6 +820,9 @@ function render() {
   filtered.forEach(ev => {
     if (ev.eraName !== lastEra) { lastEra = ev.eraName; html += '<div class="era">✦ ' + esc(ev.eraName) + ' (' + esc(ev.eraAbbreviation) + ')</div>'; }
     html += '<article class="card' + (ev.isMajor ? ' major' : '') + '">';
+    if (ev.imageUrl) {
+      html += '<img src="' + esc(ev.imageUrl) + '" alt="' + esc(ev.imageCaption || ev.title) + '" style="width:100%;max-height:240px;object-fit:cover;border-radius:8px;margin-bottom:10px;" />';
+    }
     html += '<div class="date">' + (ev.isMajor ? '★ ' : '') + esc(ev.dateLabel) + '</div>';
     html += '<div class="title">' + esc(ev.title) + '</div>';
     if (ev.subtitle || ev.locationNote || ev.parentEventTitle) {

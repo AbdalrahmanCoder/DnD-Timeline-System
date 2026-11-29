@@ -45,6 +45,243 @@ export function createDemoWorld(): WorldProject {
         },
       ],
     },
+    players: [
+      {
+        id: 'player-alex',
+        name: 'Alex',
+        color: '#f59e0b',
+        roleNote: 'Florentine Paladin',
+      },
+      {
+        id: 'player-maya',
+        name: 'Maya',
+        color: '#14b8a6',
+        roleNote: 'Valenhorn Ranger',
+      },
+      {
+        id: 'player-sam',
+        name: 'Sam',
+        color: '#60a5fa',
+        roleNote: 'Rosenmark Defector',
+      },
+    ],
+    folders: [
+      {
+        id: 'folder-world-canon',
+        name: 'World Canon & Major Eras',
+        color: '#d4a853',
+        description: 'Official master world milestones curated strictly by the DM.',
+        renameAccess: 'dm_only',
+        visibility: 'public',
+      },
+      {
+        id: 'folder-florence',
+        name: 'Florentine Civic Archives',
+        color: '#d97706',
+        description: 'Southern duchy histories and battle records entrusted to Alex.',
+        ownerPlayerId: 'player-alex',
+        renameAccess: 'owner_only',
+        visibility: 'public',
+      },
+      {
+        id: 'folder-rosenmark',
+        name: 'Rosenmark War Dispatches',
+        color: '#dc2626',
+        description: 'Imperial military logs and Markus von Wolfgrädt field reports.',
+        ownerPlayerId: 'player-sam',
+        renameAccess: 'owner_only',
+        visibility: 'public',
+      },
+      {
+        id: 'folder-frontier',
+        name: 'Valenhorn Frontier Rumors',
+        color: '#0d9488',
+        description: 'Shared party notes & border sightings — any player may rename this folder.',
+        ownerPlayerId: 'player-maya',
+        renameAccess: 'all_players',
+        visibility: 'public',
+      },
+      {
+        id: 'folder-dm-secrets',
+        name: 'Crimson Pact Conspiracy (DM)',
+        color: '#a855f7',
+        description: 'Hidden campaign truth & Act II plot triggers.',
+        renameAccess: 'dm_only',
+        visibility: 'dm_secret',
+      },
+    ],
+    mapConfig: {
+      title: 'Atlas of the Shattered Marches',
+      nodes: [
+        {
+          id: 'node-duskford',
+          name: 'Duskford Citadel',
+          subtitle: 'Winter Capital of Rosenmark',
+          x: 27,
+          y: 22,
+          color: '#dc2626',
+          presetIcon: 'fortress',
+          description:
+            'Iron-walled garrison capital in northern Rosenmark where the Iron Wolf Regiment was chartered and where Arch-Chancellor Vane consolidated power.',
+          dmNotes:
+            'Secret Chancellery vaults beneath the citadel hold the forged treason ledger against Markus.',
+          visibility: 'public',
+          tagIds: ['tag-rosenmark', 'tag-duskford', 'tag-iron-wolf'],
+          linkedEventIds: [
+            'evt-markus-commission',
+            'evt-duskford-coup',
+            'evt-markus-exile',
+            'evt-broken-crown',
+          ],
+        },
+        {
+          id: 'node-red-ford',
+          name: 'The Red Ford',
+          subtitle: 'Contested River Crossing',
+          x: 42,
+          y: 38,
+          color: '#ef4444',
+          presetIcon: 'battlefield',
+          description:
+            'Broad ochre-banked shallows in southern Rosenmark where Markus von Wolfgrädt halted the Florentine counter-invasion in IR 820.',
+          visibility: 'public',
+          tagIds: ['tag-rosenmark', 'tag-florence', 'tag-twin-crowns'],
+          linkedEventIds: ['evt-battle-red-ford'],
+        },
+        {
+          id: 'node-valenhorn',
+          name: 'Valenhorn Ridge',
+          subtitle: 'Highland Buffer & Exile Haven',
+          x: 74,
+          y: 36,
+          color: '#0d9488',
+          presetIcon: 'mountain',
+          description:
+            'Mist-draped alpine corridor bordering the fractured Glass Sea. Recognized as a neutral buffer by the Treaty of the Ashen Spire.',
+          dmNotes:
+            'Markus von Wolfgrädt currently camps with forty loyal Iron Wolf veterans in the hidden watchtower east of the pass.',
+          visibility: 'public',
+          tagIds: ['tag-valenhorn', 'tag-kaelen'],
+          linkedEventIds: ['evt-glass-sea', 'evt-skirmish-valenhorn', 'evt-markus-exile'],
+        },
+        {
+          id: 'node-ashen-spire',
+          name: 'The Ashen Spire',
+          subtitle: 'Neutral Diplomatic Tower',
+          x: 56,
+          y: 50,
+          color: '#d4a853',
+          presetIcon: 'crown',
+          description:
+            'Ancient basalt beacon rising at the tri-border crossroads where Duchess Elena and Arch-Chancellor Vane signed the armistice ending the War of the Twin Crowns.',
+          visibility: 'public',
+          tagIds: ['tag-major', 'tag-florence', 'tag-rosenmark', 'tag-valenhorn'],
+          linkedEventIds: ['evt-war-twin-crowns', 'evt-ashen-treaty'],
+        },
+        {
+          id: 'node-sunbridge',
+          name: 'Sunbridge',
+          subtitle: 'Northern Florentine River Town',
+          x: 34,
+          y: 61,
+          color: '#d97706',
+          presetIcon: 'city',
+          description:
+            'Prosperous stone-arched river crossing guarding the northern approaches into Florence. Site of the opening clash of the War of the Twin Crowns.',
+          visibility: 'public',
+          tagIds: ['tag-florence', 'tag-twin-crowns'],
+          linkedEventIds: ['evt-battle-sunbridge'],
+        },
+        {
+          id: 'node-ironpass',
+          name: 'Ironpass & Thornfield Heath',
+          subtitle: 'Mountain Gate & Ancient Cairns',
+          x: 68,
+          y: 66,
+          color: '#f59e0b',
+          presetIcon: 'ruin',
+          description:
+            'Fortified Florentine pass overlooking Thornfield Heath, where the decisive field battle of IR 823 exhausted both crowns.',
+          dmNotes:
+            'Beneath the ancient Ember-age cairns lies the sealed Sunblade Vault — Session 1 climax location.',
+          visibility: 'public',
+          tagIds: ['tag-florence', 'tag-ironpass', 'tag-sunblade'],
+          linkedEventIds: ['evt-battle-thornfield', 'evt-sunblade-vault'],
+        },
+        {
+          id: 'node-bellavista',
+          name: 'Bellavista Gate',
+          subtitle: 'Grand Citadel of Florence',
+          x: 42,
+          y: 80,
+          color: '#f472b6',
+          presetIcon: 'city',
+          description:
+            'Marble-walled seat of Duchess Elena of Florence and headquarters of the Florentine Civic Guard, famed for withstanding the three-month siege of IR 819.',
+          visibility: 'public',
+          tagIds: ['tag-florence', 'tag-elena', 'tag-civic-guard'],
+          linkedEventIds: ['evt-siege-bellavista'],
+        },
+      ],
+      edges: [
+        {
+          id: 'edge-duskford-redford',
+          fromNodeId: 'node-duskford',
+          toNodeId: 'node-red-ford',
+          label: 'Imperial War Road',
+          color: '#dc2626',
+          style: 'solid',
+        },
+        {
+          id: 'edge-redford-sunbridge',
+          fromNodeId: 'node-red-ford',
+          toNodeId: 'node-sunbridge',
+          label: 'River Advance',
+          color: '#fb923c',
+          style: 'route',
+        },
+        {
+          id: 'edge-sunbridge-bellavista',
+          fromNodeId: 'node-sunbridge',
+          toNodeId: 'node-bellavista',
+          label: 'Grand Duchy Highway',
+          color: '#d97706',
+          style: 'solid',
+        },
+        {
+          id: 'edge-redford-spire',
+          fromNodeId: 'node-red-ford',
+          toNodeId: 'node-ashen-spire',
+          label: 'Border Causeway',
+          color: '#94a3b8',
+          style: 'dashed',
+        },
+        {
+          id: 'edge-spire-valenhorn',
+          fromNodeId: 'node-ashen-spire',
+          toNodeId: 'node-valenhorn',
+          label: 'Highland Trail',
+          color: '#0d9488',
+          style: 'dashed',
+        },
+        {
+          id: 'edge-spire-ironpass',
+          fromNodeId: 'node-ashen-spire',
+          toNodeId: 'node-ironpass',
+          label: 'Thornfield March',
+          color: '#f59e0b',
+          style: 'route',
+        },
+        {
+          id: 'edge-valenhorn-ironpass',
+          fromNodeId: 'node-valenhorn',
+          toNodeId: 'node-ironpass',
+          label: 'Smugglers’ Ridge',
+          color: '#34d399',
+          style: 'dashed',
+        },
+      ],
+    },
     tags: [
       // Master Scope
       {
@@ -186,6 +423,7 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'The impact site still leaks residual aether beneath Ironpass; the Sunblade Vault was sealed immediately after this event.',
         visibility: 'public',
+        folderId: 'folder-world-canon',
         tagIds: ['tag-major', 'tag-valenhorn', 'tag-sunblade'],
         locationNote: 'Eastern Basin / Valenhorn Rim',
       },
@@ -197,6 +435,7 @@ export function createDemoWorld(): WorldProject {
         summary:
           'For fourteen consecutive nights a blood-red comet burned across the northern sky. Astronomers in both Florence and Rosenmark recorded the omen as a herald of war.',
         visibility: 'public',
+        folderId: 'folder-world-canon',
         tagIds: ['tag-major'],
         locationNote: 'Visible across the entire hemisphere',
       },
@@ -210,6 +449,7 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Arch-Chancellor Vane opposed this appointment from day one because Markus refused to swear private allegiance to the Crimson Pact.',
         visibility: 'public',
+        folderId: 'folder-rosenmark',
         tagIds: ['tag-rosenmark', 'tag-duskford', 'tag-markus', 'tag-iron-wolf'],
         locationNote: 'Duskford Citadel, Rosenmark',
       },
@@ -223,6 +463,7 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Key campaign reveal: the entire War of the Twin Crowns was engineered so the Pact could excavate vaults beneath Ironpass under the cover of invasion.',
         visibility: 'dm_secret',
+        folderId: 'folder-dm-secrets',
         tagIds: ['tag-rosenmark', 'tag-duskford', 'tag-vane', 'tag-crimson-pact'],
         locationNote: 'Chancellery Vaults, Duskford',
       },
@@ -237,6 +478,7 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Five decisive engagements define this war—three commanded by Markus von Wolfgrädt.',
         visibility: 'public',
+        folderId: 'folder-world-canon',
         tagIds: ['tag-major', 'tag-florence', 'tag-rosenmark', 'tag-twin-crowns'],
         locationNote: 'Florence, Rosenmark & Valenhorn Fronts',
       },
@@ -250,6 +492,7 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Markus deliberately spared the town granaries against Vane’s scorched-earth orders, earning grudging respect among Florentine border lords.',
         visibility: 'public',
+        folderId: 'folder-florence',
         tagIds: [
           'tag-florence',
           'tag-rosenmark',
@@ -270,6 +513,7 @@ export function createDemoWorld(): WorldProject {
         summary:
           'While Markus held the northern supply roads, Rosenmark siege divisions battered Bellavista Gate for nearly three months. Duchess Elena personally rallied the Florentine Civic Guard to break the blockade.',
         visibility: 'public',
+        folderId: 'folder-florence',
         tagIds: [
           'tag-florence',
           'tag-rosenmark',
@@ -290,6 +534,7 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'A surviving Florentine captain from this battle now runs the tavern where the party starts the campaign.',
         visibility: 'public',
+        folderId: 'folder-rosenmark',
         tagIds: [
           'tag-rosenmark',
           'tag-florence',
@@ -310,6 +555,7 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Those dispatches contained the first map coordinates to the Sunblade Vault—Kaelen never turned them over to Florence.',
         visibility: 'public',
+        folderId: 'folder-frontier',
         tagIds: ['tag-valenhorn', 'tag-rosenmark', 'tag-kaelen', 'tag-twin-crowns'],
         parentEventId: 'evt-war-twin-crowns',
         locationNote: 'Valenhorn High Pass',
@@ -324,6 +570,7 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'During the chaos after dusk, Markus intercepted Crimson Pact agents digging beneath the Ironpass cairns—planting the seed for his betrayal.',
         visibility: 'public',
+        folderId: 'folder-florence',
         tagIds: [
           'tag-florence',
           'tag-ironpass',
@@ -347,6 +594,7 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Secret codicil: Vane quietly granted Crimson Pact scholars unrestricted excavation permits along the Valenhorn border.',
         visibility: 'public',
+        folderId: 'folder-world-canon',
         tagIds: [
           'tag-major',
           'tag-florence',
@@ -370,6 +618,7 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Players begin believing the official Imperial rumor. Finding Markus alive in Valenhorn is the Act II turning point.',
         visibility: 'myth',
+        folderId: 'folder-rosenmark',
         tagIds: ['tag-rosenmark', 'tag-valenhorn', 'tag-markus', 'tag-vane', 'tag-iron-wolf'],
         locationNote: 'Duskford → Valenhorn Highlands',
       },
@@ -381,6 +630,7 @@ export function createDemoWorld(): WorldProject {
         summary:
           'With the old Rosenmark Emperor dying without an heir and the Imperial Seal fractured in open session, scholars across the Marches declared the first year of the Broken Crown.',
         visibility: 'public',
+        folderId: 'folder-world-canon',
         tagIds: ['tag-major', 'tag-rosenmark', 'tag-florence'],
         locationNote: 'Imperial Hall, Rosenmark',
       },
@@ -394,6 +644,7 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Session 1 starts three days before this date! Adjust timing based on player choices.',
         visibility: 'dm_secret',
+        folderId: 'folder-dm-secrets',
         tagIds: ['tag-florence', 'tag-ironpass', 'tag-kaelen', 'tag-markus', 'tag-sunblade'],
         locationNote: 'Subterranean Vaults of Ironpass, Florence',
       },
@@ -440,6 +691,22 @@ export function createBlankWorld(name = 'Untitled Realm'): WorldProject {
           description: 'Modern era.',
         },
       ],
+    },
+    players: [],
+    folders: [
+      {
+        id: 'folder-general',
+        name: 'World Lore',
+        color: '#d4a853',
+        description: 'Primary campaign chronicle folder.',
+        renameAccess: 'dm_only',
+        visibility: 'public',
+      },
+    ],
+    mapConfig: {
+      title: `${name} Atlas`,
+      nodes: [],
+      edges: [],
     },
     tags: [
       {

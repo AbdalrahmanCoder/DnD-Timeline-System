@@ -17,7 +17,13 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import type { HandoutTheme, TimelineEvent, WorldProject } from '../types';
+import {
+  PLAYER_ACCESS_META,
+  type HandoutTheme,
+  type PlayerAccessLevel,
+  type TimelineEvent,
+  type WorldProject,
+} from '../types';
 import {
   buildShareableWorldFile,
   generateDiscordWebhookPayload,
@@ -32,6 +38,7 @@ interface ExportModalProps {
   world: WorldProject;
   events: TimelineEvent[];
   scopeTitle?: string;
+  isLockedPlayerMode?: boolean;
   onSaveWebhookUrl: (url: string) => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
@@ -118,6 +125,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   world,
   events,
   scopeTitle,
+  isLockedPlayerMode = false,
   onSaveWebhookUrl,
   onNotify,
   onClose,
@@ -136,6 +144,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     type: 'idle' | 'sending' | 'success' | 'error';
     message?: string;
   }>({ type: 'idle' });
+
+  // DM-chosen Player Access Level for exported `.otto.json` files
+  const [exportAccessLevel, setExportAccessLevel] =
+    useState<PlayerAccessLevel>('read_only');
+  const [assignedPlayerId, setAssignedPlayerId] = useState<string>('');
+  const [allowPlayerExports, setAllowPlayerExports] = useState(true);
+  const [allowMapView, setAllowMapView] = useState(true);
 
   const handoutRef = useRef<HTMLDivElement>(null);
 
@@ -261,9 +276,28 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleDownloadOttoFile = () => {
-    const fileObj = buildShareableWorldFile(world, events, playerSafe, scopeTitle);
+    const effectiveSafe = isLockedPlayerMode ? true : playerSafe;
+    const fileObj = buildShareableWorldFile(
+      world,
+      events,
+      effectiveSafe,
+      scopeTitle,
+      effectiveSafe
+        ? {
+            lockedToPlayerMode: true,
+            accessLevel: isLockedPlayerMode
+              ? world.accessControl?.accessLevel ?? 'read_only'
+              : exportAccessLevel,
+            assignedPlayerId: isLockedPlayerMode
+              ? world.accessControl?.assignedPlayerId
+              : assignedPlayerId || undefined,
+            allowPlayerExports,
+            allowMapView,
+          }
+        : undefined
+    );
     const suffix = scopeTitle ? `-${slugifyFilename(scopeTitle)}` : '';
-    const modeSuffix = playerSafe ? '-player-safe' : '';
+    const modeSuffix = effectiveSafe ? `-${exportAccessLevel}` : '-dm';
     downloadTextFile(
       `${slugifyFilename(world.name)}${suffix}${modeSuffix}.otto.json`,
       JSON.stringify(fileObj, null, 2),
@@ -313,33 +347,40 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Player-Safe Spoiler Shield */}
-            <button
-              type="button"
-              onClick={() => setPlayerSafe((v) => !v)}
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium transition-all cursor-pointer ${
-                playerSafe
-                  ? 'bg-[#0d9488]/18 border-[#14b8a6]/55 text-[#99f6e4]'
-                  : 'bg-[#a855f7]/18 border-[#a855f7]/55 text-[#e9d5ff]'
-              }`}
-            >
-              {playerSafe ? (
-                <>
-                  <ShieldCheck className="w-4 h-4 text-[#2dd4bf]" />
-                  Player-Safe ON
-                  {secretEventCount > 0 && (
-                    <span className="text-[10px] opacity-80">
-                      ({secretEventCount} secrets stripped)
-                    </span>
-                  )}
-                </>
-              ) : (
-                <>
-                  <ShieldAlert className="w-4 h-4 text-[#c084fc]" />
-                  DM Archive Mode (Includes Secrets)
-                </>
-              )}
-            </button>
+            {/* Player-Safe Spoiler Shield (locked ON in Player Mode) */}
+            {!isLockedPlayerMode ? (
+              <button
+                type="button"
+                onClick={() => setPlayerSafe((v) => !v)}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium transition-all cursor-pointer ${
+                  playerSafe
+                    ? 'bg-[#0d9488]/18 border-[#14b8a6]/55 text-[#99f6e4]'
+                    : 'bg-[#a855f7]/18 border-[#a855f7]/55 text-[#e9d5ff]'
+                }`}
+              >
+                {playerSafe ? (
+                  <>
+                    <ShieldCheck className="w-4 h-4 text-[#2dd4bf]" />
+                    Player-Safe ON
+                    {secretEventCount > 0 && (
+                      <span className="text-[10px] opacity-80">
+                        ({secretEventCount} secrets stripped)
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <ShieldAlert className="w-4 h-4 text-[#c084fc]" />
+                    DM Archive Mode (Includes Secrets)
+                  </>
+                )}
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#14b8a6]/50 bg-[#0d9488]/18 text-xs font-medium text-[#99f6e4]">
+                <ShieldCheck className="w-4 h-4 text-[#2dd4bf]" />
+                Player Chronicle
+              </span>
+            )}
 
             <button
               type="button"
@@ -688,6 +729,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                                 {ev.title}
                               </div>
 
+                              {ev.imageUrl && (
+                                <img
+                                  src={ev.imageUrl}
+                                  alt={ev.imageCaption || ev.title}
+                                  style={{
+                                    width: '100%',
+                                    maxHeight: '180px',
+                                    objectFit: 'cover',
+                                    borderRadius: '8px',
+                                    margin: '6px 0 8px',
+                                    border: `1px solid ${themePalette.border}`,
+                                  }}
+                                />
+                              )}
+
                               {ev.parentEventTitle && (
                                 <div
                                   style={{
@@ -926,27 +982,101 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
           )}
 
-          {/* TAB 5: RE-UPLOADABLE TIMELINE FILE (.otto.json) */}
+          {/* TAB 5: RE-UPLOADABLE TIMELINE FILE (.otto.json) WITH DM ACCESS LEVEL */}
           {activeTab === 'file' && (
-            <div className="max-w-2xl mx-auto py-4">
+            <div className="max-w-2xl mx-auto py-2">
               <div className="rounded-xl border border-[#252e42] bg-[#0e121b] p-5 space-y-4">
                 <div>
                   <h3 className="font-display text-lg text-[#f7f2e7] mb-1">
-                    Re-Uploadable Otto Timeline File (.otto.json)
+                    Export Otto Timeline File (.otto.json) &amp; Player Access Level
                   </h3>
                   <p className="text-xs text-[#9ea8bc] leading-relaxed">
-                    Downloads this exact timeline scope ({sanitizedEvents.length} events, custom calendar, and nested tag hierarchy) as a portable `.otto.json` file that can be uploaded back into Otto later or shared with players/co-DMs.
+                    Downloads this timeline scope ({sanitizedEvents.length} events, custom calendar, nested tags, images, folders, and interactive node map) as a `.otto.json` file players can upload into Otto.
                   </p>
                 </div>
 
-                <div className="rounded-lg bg-[#141a27] border border-[#27324a] px-3.5 py-2.5 text-xs text-[#b8c1d4]">
-                  Mode:{' '}
-                  <strong className={playerSafe ? 'text-[#5eead4]' : 'text-[#d8b4fe]'}>
-                    {playerSafe
-                      ? 'Player-Safe (DM secrets & notes stripped before saving)'
-                      : 'Full DM Archive (includes DM secrets & notes)'}
-                  </strong>
-                </div>
+                {playerSafe && !isLockedPlayerMode ? (
+                  <div className="rounded-xl border border-[#14b8a6]/35 bg-[#0a1919] p-4 space-y-3">
+                    <div className="text-xs font-semibold text-[#99f6e4]">
+                      DM-Controlled Player Restrictions for This Export
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {(
+                        ['read_only', 'folder_rename', 'folder_contribute'] as PlayerAccessLevel[]
+                      ).map((lvl) => (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => setExportAccessLevel(lvl)}
+                          className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                            exportAccessLevel === lvl
+                              ? 'bg-[#0d9488]/25 border-[#2dd4bf] text-[#ccfbf1]'
+                              : 'bg-[#0e151a] border-[#213338] text-[#8ab4b0] hover:border-[#2dd4bf]/50'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold">
+                            {PLAYER_ACCESS_META[lvl].shortLabel}
+                          </div>
+                          <div className="text-[10px] opacity-80 mt-1 leading-snug">
+                            {PLAYER_ACCESS_META[lvl].description}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <label className="block text-[10px] uppercase tracking-wider text-[#7ec4bc] mb-1">
+                          Lock Export to Specific Player
+                        </label>
+                        <select
+                          value={assignedPlayerId}
+                          onChange={(e) => setAssignedPlayerId(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-md bg-[#0e151a] border border-[#233a3d] text-xs text-[#e6fffb]"
+                        >
+                          <option value="">Any Player (Player selects identity)</option>
+                          {world.players.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                              {p.roleNote ? ` — ${p.roleNote}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1.5 text-xs text-[#99f6e4] pt-2">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={allowMapView}
+                            onChange={(e) => setAllowMapView(e.target.checked)}
+                            className="accent-[#14b8a6]"
+                          />
+                          Allow Interactive Node Map
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={allowPlayerExports}
+                            onChange={(e) => setAllowPlayerExports(e.target.checked)}
+                            className="accent-[#14b8a6]"
+                          />
+                          Allow Player Handout Exports
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-lg bg-[#141a27] border border-[#27324a] px-3.5 py-2.5 text-xs text-[#b8c1d4]">
+                    Mode:{' '}
+                    <strong className={playerSafe ? 'text-[#5eead4]' : 'text-[#d8b4fe]'}>
+                      {playerSafe
+                        ? 'Player-Safe (DM secrets stripped)'
+                        : 'Full DM Archive (unlocked backup including secrets)'}
+                    </strong>
+                  </div>
+                )}
 
                 <button
                   type="button"
@@ -954,7 +1084,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#d4a853] hover:bg-[#e1b766] text-[#120e07] text-xs font-semibold cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
-                  Download .otto.json File
+                  Download .otto.json Timeline File
                 </button>
               </div>
             </div>

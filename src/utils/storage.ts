@@ -1,15 +1,57 @@
-import type { Tag, TimelineEvent, WorldProject } from '../types';
+import type {
+  CampaignPlayer,
+  LoreFolder,
+  MapEdge,
+  MapNode,
+  Tag,
+  TimelineEvent,
+  WorldProject,
+} from '../types';
 import { createDemoWorld } from '../data/demoWorld';
 
 const STORAGE_KEY = 'otto.chronicle.world.v1';
+
+/**
+ * Ensures older saved worlds or `.otto.json` files missing newer fields
+ * (players, folders, mapConfig) migrate seamlessly without breaking.
+ */
+export function normalizeWorldProject(raw: Partial<WorldProject>): WorldProject {
+  const demo = createDemoWorld();
+  const isDemoId = raw.id === demo.id;
+
+  return {
+    id: raw.id ?? `world-${Date.now()}`,
+    name: raw.name ?? 'Untitled Realm',
+    subtitle: raw.subtitle ?? '',
+    calendar: raw.calendar ?? demo.calendar,
+    tags: Array.isArray(raw.tags) ? raw.tags : [],
+    events: Array.isArray(raw.events) ? raw.events : [],
+    players: Array.isArray(raw.players) ? raw.players : isDemoId ? demo.players : [],
+    folders: Array.isArray(raw.folders) ? raw.folders : isDemoId ? demo.folders : [],
+    mapConfig:
+      raw.mapConfig && Array.isArray(raw.mapConfig.nodes)
+        ? {
+            title: raw.mapConfig.title ?? `${raw.name ?? 'World'} Atlas`,
+            mapImageUrl: raw.mapConfig.mapImageUrl,
+            nodes: raw.mapConfig.nodes,
+            edges: Array.isArray(raw.mapConfig.edges) ? raw.mapConfig.edges : [],
+          }
+        : isDemoId
+          ? demo.mapConfig
+          : { title: `${raw.name ?? 'World'} Atlas`, nodes: [], edges: [] },
+    accessControl: raw.accessControl,
+    discordWebhookUrl: raw.discordWebhookUrl,
+    updatedAt: raw.updatedAt ?? new Date().toISOString(),
+  };
+}
 
 export function loadWorldFromStorage(): WorldProject {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createDemoWorld();
-    const parsed = JSON.parse(raw) as WorldProject;
+    const parsed = JSON.parse(raw) as Partial<WorldProject>;
     if (isValidWorldProject(parsed)) {
-      return parsed;
+      return normalizeWorldProject(parsed);
     }
   } catch {
     // Fall back to demo world if stored JSON is corrupted
@@ -17,7 +59,12 @@ export function loadWorldFromStorage(): WorldProject {
   return createDemoWorld();
 }
 
-export function isValidWorldProject(data: unknown): data is WorldProject {
+export function isValidWorldProject(data: unknown): data is Partial<WorldProject> & {
+  name: string;
+  tags: Tag[];
+  events: TimelineEvent[];
+  calendar: WorldProject['calendar'];
+} {
   if (!data || typeof data !== 'object') return false;
   const candidate = data as Partial<WorldProject>;
   return (
@@ -33,12 +80,13 @@ export function isValidWorldProject(data: unknown): data is WorldProject {
 
 /**
  * Merges an uploaded WorldProject into the current world without losing existing data.
- * Deduplicates eras by id/abbreviation, tags by id/name+category, and events by id.
  */
 export function mergeWorldProjects(
   current: WorldProject,
-  incoming: WorldProject
+  rawIncoming: WorldProject
 ): { merged: WorldProject; addedEvents: number; addedTags: number } {
+  const incoming = normalizeWorldProject(rawIncoming);
+
   const eraIdMap = new Map<string, string>();
   const eras = [...current.calendar.eras];
   for (const incEra of incoming.calendar.eras) {
@@ -55,6 +103,39 @@ export function mergeWorldProjects(
     }
   }
   eras.sort((a, b) => a.startTick - b.startTick);
+
+  const playerIdMap = new Map<string, string>();
+  const players: CampaignPlayer[] = [...current.players];
+  for (const incP of incoming.players) {
+    const existing = players.find(
+      (p) => p.id === incP.id || p.name.toLowerCase() === incP.name.toLowerCase()
+    );
+    if (existing) {
+      playerIdMap.set(incP.id, existing.id);
+    } else {
+      players.push({ ...incP });
+      playerIdMap.set(incP.id, incP.id);
+    }
+  }
+
+  const folderIdMap = new Map<string, string>();
+  const folders: LoreFolder[] = [...current.folders];
+  for (const incF of incoming.folders) {
+    const existing = folders.find(
+      (f) => f.id === incF.id || f.name.toLowerCase() === incF.name.toLowerCase()
+    );
+    if (existing) {
+      folderIdMap.set(incF.id, existing.id);
+    } else {
+      folders.push({
+        ...incF,
+        ownerPlayerId: incF.ownerPlayerId
+          ? playerIdMap.get(incF.ownerPlayerId) ?? incF.ownerPlayerId
+          : undefined,
+      });
+      folderIdMap.set(incF.id, incF.id);
+    }
+  }
 
   const tagIdMap = new Map<string, string>();
   const tags: Tag[] = [...current.tags];
@@ -75,7 +156,6 @@ export function mergeWorldProjects(
     }
   }
 
-  // Remap parentTagId on newly added tags
   for (let i = current.tags.length; i < tags.length; i++) {
     const p = tags[i].parentTagId;
     if (p && tagIdMap.has(p)) {
@@ -94,6 +174,9 @@ export function mergeWorldProjects(
     );
     events.push({
       ...incEv,
+      folderId: incEv.folderId
+        ? folderIdMap.get(incEv.folderId) ?? incEv.folderId
+        : undefined,
       startDate: {
         ...incEv.startDate,
         eraId: eraIdMap.get(incEv.startDate.eraId) ?? eras[0].id,
@@ -109,6 +192,25 @@ export function mergeWorldProjects(
     addedEvents++;
   }
 
+  // Merge map nodes & edges
+  const existingNodeIds = new Set(current.mapConfig.nodes.map((n) => n.id));
+  const nodes: MapNode[] = [...current.mapConfig.nodes];
+  for (const incNode of incoming.mapConfig.nodes) {
+    if (existingNodeIds.has(incNode.id)) continue;
+    nodes.push({
+      ...incNode,
+      tagIds: incNode.tagIds.map((id) => tagIdMap.get(id) ?? id),
+    });
+  }
+
+  const existingEdgeIds = new Set(current.mapConfig.edges.map((e) => e.id));
+  const edges: MapEdge[] = [...current.mapConfig.edges];
+  for (const incEdge of incoming.mapConfig.edges) {
+    if (!existingEdgeIds.has(incEdge.id)) {
+      edges.push(incEdge);
+    }
+  }
+
   return {
     merged: {
       ...current,
@@ -116,8 +218,16 @@ export function mergeWorldProjects(
         ...current.calendar,
         eras,
       },
+      players,
+      folders,
       tags,
       events,
+      mapConfig: {
+        ...current.mapConfig,
+        mapImageUrl: current.mapConfig.mapImageUrl ?? incoming.mapConfig.mapImageUrl,
+        nodes,
+        edges,
+      },
       updatedAt: new Date().toISOString(),
     },
     addedEvents,

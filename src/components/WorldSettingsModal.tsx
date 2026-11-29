@@ -10,7 +10,12 @@ import {
   X,
 } from 'lucide-react';
 import type { CalendarEra, WorldProject } from '../types';
-import { downloadTextFile, slugifyFilename } from '../utils/storage';
+import {
+  downloadTextFile,
+  isValidWorldProject,
+  normalizeWorldProject,
+  slugifyFilename,
+} from '../utils/storage';
 
 interface WorldSettingsModalProps {
   world: WorldProject;
@@ -110,16 +115,14 @@ export const WorldSettingsModal: React.FC<WorldSettingsModalProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as WorldProject;
-        if (
-          !parsed.name ||
-          !Array.isArray(parsed.tags) ||
-          !Array.isArray(parsed.events) ||
-          !parsed.calendar?.eras?.length
-        ) {
+        const parsed = JSON.parse(String(reader.result));
+        if (!isValidWorldProject(parsed)) {
           throw new Error('Invalid Otto world file structure.');
         }
-        onUpdateWorld({ ...parsed, updatedAt: new Date().toISOString() });
+        onUpdateWorld({
+          ...normalizeWorldProject(parsed),
+          updatedAt: new Date().toISOString(),
+        });
         setImportError(null);
         onClose();
       } catch (err) {

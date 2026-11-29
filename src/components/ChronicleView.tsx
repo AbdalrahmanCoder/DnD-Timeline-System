@@ -5,6 +5,7 @@ import {
   Clock,
   Crown,
   EyeOff,
+  Folder,
   GitBranch,
   HelpCircle,
   Layers,
@@ -32,6 +33,7 @@ interface ChronicleViewProps {
   selectedTagIds: string[];
   focusedTag: Tag | null;
   isPlayerView: boolean;
+  canCreateEvents: boolean;
   onSelectEvent: (event: TimelineEvent) => void;
   onToggleTag: (tagId: string) => void;
   onCreateEvent: () => void;
@@ -44,6 +46,7 @@ export const ChronicleView: React.FC<ChronicleViewProps> = ({
   selectedTagIds,
   focusedTag,
   isPlayerView,
+  canCreateEvents,
   onSelectEvent,
   onToggleTag,
   onCreateEvent,
@@ -54,6 +57,10 @@ export const ChronicleView: React.FC<ChronicleViewProps> = ({
 
   const tagMap = useMemo(() => new Map(world.tags.map((t) => [t.id, t])), [world.tags]);
   const eventMap = useMemo(() => new Map(world.events.map((e) => [e.id, e])), [world.events]);
+  const folderMap = useMemo(
+    () => new Map(world.folders.map((f) => [f.id, f])),
+    [world.folders]
+  );
   const majorTagIds = useMemo(
     () =>
       new Set(
@@ -112,14 +119,16 @@ export const ChronicleView: React.FC<ChronicleViewProps> = ({
           <span className="text-[#e8e3d5]">ALL (AND)</span> to{' '}
           <span className="text-[#e8e3d5]">ANY (OR)</span>, or chronicle a new event.
         </p>
-        <button
-          type="button"
-          onClick={onCreateEvent}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#d4a853] hover:bg-[#e1b766] text-[#120e07] text-xs font-semibold cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Add New Event
-        </button>
+        {canCreateEvents && (
+          <button
+            type="button"
+            onClick={onCreateEvent}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#d4a853] hover:bg-[#e1b766] text-[#120e07] text-xs font-semibold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Add New Event
+          </button>
+        )}
       </div>
     );
   }
@@ -277,13 +286,40 @@ export const ChronicleView: React.FC<ChronicleViewProps> = ({
                 )}
               </div>
 
-              {ev.locationNote && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-[#8f9ab0]">
-                  <MapPin className="w-3 h-3 text-[#7a869e]" />
-                  {ev.locationNote}
-                </span>
-              )}
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#8f9ab0]">
+                {ev.folderId && folderMap.get(ev.folderId) && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#192131] border border-[#29354d] text-[#c7d1e3]">
+                    <Folder
+                      className="w-3 h-3"
+                      style={{ color: folderMap.get(ev.folderId)!.color }}
+                    />
+                    {folderMap.get(ev.folderId)!.name}
+                  </span>
+                )}
+                {ev.locationNote && (
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-[#7a869e]" />
+                    {ev.locationNote}
+                  </span>
+                )}
+              </div>
             </div>
+
+            {/* Event Illustration / Uploaded Image */}
+            {ev.imageUrl && (
+              <figure className="mb-3 rounded-lg overflow-hidden border border-[#263147] bg-[#0b0e15]">
+                <img
+                  src={ev.imageUrl}
+                  alt={ev.imageCaption || ev.title}
+                  className="w-full max-h-56 object-cover"
+                />
+                {ev.imageCaption && (
+                  <figcaption className="px-3 py-1.5 text-[11px] text-[#8f9bb2] italic border-t border-[#1e2638]">
+                    {ev.imageCaption}
+                  </figcaption>
+                )}
+              </figure>
+            )}
 
             {/* Title & Subtitle */}
             <div className="mb-2">
