@@ -2,6 +2,14 @@ import type { HandoutTheme, Tag, TimelineEvent, WorldProject } from '../types';
 import { formatDateRange, getEraById, sortEventsChronologically } from './calendar';
 import { getEffectiveSummary } from './filtering';
 
+export type TextExportFormat =
+  | 'plain'
+  | 'discord'
+  | 'markdown'
+  | 'csv'
+  | 'bbcode'
+  | 'json';
+
 export interface ExportScopeOptions {
   playerSafe: boolean;
   includeTags: boolean;
@@ -15,6 +23,8 @@ export interface SanitizedExportEvent {
   title: string;
   subtitle?: string;
   dateLabel: string;
+  startDateLabel: string;
+  endDateLabel?: string;
   eraId: string;
   eraName: string;
   eraAbbreviation: string;
@@ -26,6 +36,7 @@ export interface SanitizedExportEvent {
   tags: Tag[];
   isMajor: boolean;
   isSpan: boolean;
+  visibility: TimelineEvent['visibility'];
 }
 
 export function prepareExportEvents(
@@ -51,11 +62,18 @@ export function prepareExportEvents(
     const safeParent =
       parent && !(playerSafe && parent.visibility === 'dm_secret') ? parent.title : undefined;
 
+    const startDateLabel = formatDateRange(ev.startDate, undefined, world.calendar, 'standard');
+    const endDateLabel = ev.endDate
+      ? formatDateRange(ev.endDate, undefined, world.calendar, 'standard')
+      : undefined;
+
     return {
       id: ev.id,
       title: ev.title,
       subtitle: ev.subtitle,
       dateLabel: formatDateRange(ev.startDate, ev.endDate, world.calendar, 'standard'),
+      startDateLabel,
+      endDateLabel,
       eraId: era.id,
       eraName: era.name,
       eraAbbreviation: era.abbreviation,
@@ -69,8 +87,73 @@ export function prepareExportEvents(
         .filter((t): t is Tag => Boolean(t)),
       isMajor: ev.tagIds.some((id) => majorTagIds.has(id)),
       isSpan: Boolean(ev.endDate),
+      visibility: playerSafe && ev.visibility === 'myth' ? 'public' : ev.visibility,
     };
   });
+}
+
+/**
+ * Clean plain-text export with ZERO markdown syntax (#, *, `, >, ||).
+ * Ready for Google Docs, Notepad, Roll20 handouts, emails, or plain chat.
+ */
+export function generatePlainText(
+  world: WorldProject,
+  events: TimelineEvent[],
+  options: ExportScopeOptions
+): string {
+  const items = prepareExportEvents(world, events, options.playerSafe);
+  const titleLine = options.scopeTitle
+    ? `${world.name} — ${options.scopeTitle}`
+    : world.name;
+  const divider = '='.repeat(Math.min(72, Math.max(24, titleLine.length)));
+
+  const lines: string[] = [
+    titleLine.toUpperCase(),
+    divider,
+  ];
+  if (world.subtitle) lines.push(world.subtitle);
+  lines.push(
+    `${options.playerSafe ? 'Player Chronicle' : 'DM Archive (Includes Secrets)'} | ${items.length} recorded ${items.length === 1 ? 'event' : 'events'}`
+  );
+  lines.push('');
+
+  if (items.length === 0) {
+    lines.push('No chronological entries match the current filter.');
+    return lines.join('\n');
+  }
+
+  let currentEraId: string | null = null;
+  for (const item of items) {
+    if (item.eraId !== currentEraId) {
+      currentEraId = item.eraId;
+      const eraHeading = `${item.eraName} (${item.eraAbbreviation})`;
+      lines.push('');
+      lines.push(eraHeading);
+      lines.push('-'.repeat(eraHeading.length));
+    }
+
+    const prefix = item.isMajor ? '[MAJOR] ' : '';
+    const sub = item.subtitle ? ` (${item.subtitle})` : '';
+    lines.push(`${prefix}[${item.dateLabel}] ${item.title}${sub}`);
+
+    if (item.parentEventTitle) {
+      lines.push(`  Part of: ${item.parentEventTitle}`);
+    }
+    if (options.includeLocations && item.locationNote) {
+      lines.push(`  Location: ${item.locationNote}`);
+    }
+    lines.push(`  ${item.summary}`);
+
+    if (options.includeTags && item.tags.length > 0) {
+      lines.push(`  Tags: ${item.tags.map((t) => t.name).join(', ')}`);
+    }
+    if (!options.playerSafe && item.dmNotes?.trim()) {
+      lines.push(`  DM Secret: ${item.dmNotes.trim()}`);
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n').trim();
 }
 
 export function generateDiscordMarkdown(
@@ -133,6 +216,289 @@ export function generateDiscordMarkdown(
   return lines.join('\n').trim();
 }
 
+/**
+ * Standard Markdown tailored for Obsidian, Notion, and GitHub wikis
+ * (no Discord-specific `-#` subtext or `||spoiler||` syntax).
+ */
+export function generateStandardMarkdown(
+  world: WorldProject,
+  events: TimelineEvent[],
+  options: ExportScopeOptions
+): string {
+  const items = prepareExportEvents(world, events, options.playerSafe);
+  const title = options.scopeTitle ? `${world.name} — ${options.scopeTitle}` : world.name;
+
+  const lines: string[] = [
+    '---',
+    `title: "${title.replace(/"/g, '\\"')}"`,
+    `calendar: "${world.calendar.name.replace(/"/g, '\\"')}"`,
+    `mode: ${options.playerSafe ? 'player-safe' : 'dm-archive'}`,
+    `events: ${items.length}`,
+    '---',
+    '',
+    `# ${title}`,
+    '',
+  ];
+
+  if (world.subtitle) {
+    lines.push(`*${world.subtitle}*`, '');
+  }
+
+  if (items.length === 0) {
+    lines.push('_No chronological entries match the current filter._');
+    return lines.join('\n');
+  }
+
+  let currentEraId: string | null = null;
+  for (const item of items) {
+    if (item.eraId !== currentEraId) {
+      currentEraId = item.eraId;
+      lines.push(`## ${item.eraName} (${item.eraAbbreviation})`, '');
+    }
+
+    const star = item.isMajor ? '★ ' : '';
+    const sub = item.subtitle ? ` — *${item.subtitle}*` : '';
+    lines.push(`### ${star}${item.dateLabel}: ${item.title}${sub}`, '');
+
+    const metaParts: string[] = [];
+    if (item.parentEventTitle) metaParts.push(`**Part of:** ${item.parentEventTitle}`);
+    if (options.includeLocations && item.locationNote) {
+      metaParts.push(`**Location:** ${item.locationNote}`);
+    }
+    if (metaParts.length > 0) {
+      lines.push(metaParts.join(' · '), '');
+    }
+
+    lines.push(item.summary, '');
+
+    if (options.includeTags && item.tags.length > 0) {
+      const obsidianTags = item.tags
+        .map((t) => `#${t.name.replace(/\s+/g, '-')}`)
+        .join(' ');
+      lines.push(`**Tags:** ${obsidianTags}`, '');
+    }
+
+    if (!options.playerSafe && item.dmNotes?.trim()) {
+      lines.push(`> [!warning] DM Secret`, `> ${item.dmNotes.trim()}`, '');
+    }
+  }
+
+  return lines.join('\n').trim();
+}
+
+function csvEscape(value: string): string {
+  const safe = String(value ?? '');
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+export function generateCsv(
+  world: WorldProject,
+  events: TimelineEvent[],
+  options: ExportScopeOptions
+): string {
+  const items = prepareExportEvents(world, events, options.playerSafe);
+  const headers = [
+    'Era',
+    'Start Date',
+    'End Date',
+    'Title',
+    'Subtitle',
+    'Major',
+    'Parent Event',
+    ...(options.includeLocations ? ['Location'] : []),
+    ...(options.includeTags ? ['Tags'] : []),
+    'Summary',
+    ...(!options.playerSafe ? ['Visibility', 'DM Notes'] : []),
+  ];
+
+  const rows = [headers.map(csvEscape).join(',')];
+  for (const item of items) {
+    const cols = [
+      `${item.eraName} (${item.eraAbbreviation})`,
+      item.startDateLabel,
+      item.endDateLabel ?? '',
+      item.title,
+      item.subtitle ?? '',
+      item.isMajor ? 'Yes' : 'No',
+      item.parentEventTitle ?? '',
+      ...(options.includeLocations ? [item.locationNote ?? ''] : []),
+      ...(options.includeTags ? [item.tags.map((t) => t.name).join('; ')] : []),
+      item.summary,
+      ...(!options.playerSafe ? [item.visibility, item.dmNotes ?? ''] : []),
+    ];
+    rows.push(cols.map(csvEscape).join(','));
+  }
+
+  return rows.join('\r\n');
+}
+
+export function generateBbcode(
+  world: WorldProject,
+  events: TimelineEvent[],
+  options: ExportScopeOptions
+): string {
+  const items = prepareExportEvents(world, events, options.playerSafe);
+  const title = options.scopeTitle ? `${world.name} — ${options.scopeTitle}` : world.name;
+  const lines: string[] = [
+    `[size=150][b]${title}[/b][/size]`,
+    world.subtitle ? `[i]${world.subtitle}[/i]` : '',
+    '',
+  ].filter((l, i) => i !== 1 || l !== '');
+
+  let currentEraId: string | null = null;
+  for (const item of items) {
+    if (item.eraId !== currentEraId) {
+      currentEraId = item.eraId;
+      lines.push(`[size=120][b]✦ ${item.eraName} (${item.eraAbbreviation})[/b][/size]`);
+    }
+    const sub = item.subtitle ? ` — [i]${item.subtitle}[/i]` : '';
+    lines.push(`[b][${item.dateLabel}] ${item.title}[/b]${sub}`);
+    if (item.parentEventTitle) lines.push(`[i]Part of: ${item.parentEventTitle}[/i]`);
+    if (options.includeLocations && item.locationNote) {
+      lines.push(`[i]Location: ${item.locationNote}[/i]`);
+    }
+    lines.push(`[quote]${item.summary}[/quote]`);
+    if (options.includeTags && item.tags.length > 0) {
+      lines.push(`[b]Tags:[/b] ${item.tags.map((t) => t.name).join(', ')}`);
+    }
+    if (!options.playerSafe && item.dmNotes?.trim()) {
+      lines.push(`[spoiler=DM Secret]${item.dmNotes.trim()}[/spoiler]`);
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n').trim();
+}
+
+export function generateSanitizedJson(
+  world: WorldProject,
+  events: TimelineEvent[],
+  options: ExportScopeOptions
+): string {
+  const items = prepareExportEvents(world, events, options.playerSafe);
+  const payload = {
+    world: world.name,
+    subtitle: world.subtitle,
+    scope: options.scopeTitle ?? 'All Matching Events',
+    calendar: world.calendar.name,
+    playerSafe: options.playerSafe,
+    exportedAt: new Date().toISOString(),
+    events: items.map((ev) => ({
+      id: ev.id,
+      era: `${ev.eraName} (${ev.eraAbbreviation})`,
+      date: ev.dateLabel,
+      title: ev.title,
+      subtitle: ev.subtitle,
+      isMajor: ev.isMajor,
+      parentEvent: ev.parentEventTitle,
+      location: options.includeLocations ? ev.locationNote : undefined,
+      tags: options.includeTags ? ev.tags.map((t) => ({ name: t.name, category: t.category })) : undefined,
+      summary: ev.summary,
+      dmNotes: ev.dmNotes,
+    })),
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+/**
+ * Generates a full re-uploadable `.otto.json` timeline file for the filtered slice
+ * (respecting Player-Safe stripping if toggled on, so a DM can send a sanitized
+ * regional `.otto.json` file that players can upload into Otto themselves!).
+ */
+export function buildShareableWorldFile(
+  world: WorldProject,
+  events: TimelineEvent[],
+  playerSafe: boolean,
+  scopeTitle?: string
+): WorldProject {
+  const safeEvents = events
+    .filter((ev) => !(playerSafe && ev.visibility === 'dm_secret'))
+    .map((ev) => {
+      if (!playerSafe) return ev;
+      const { text } = getEffectiveSummary(ev, true);
+      return {
+        ...ev,
+        summary: text,
+        mythSummary: undefined,
+        dmNotes: undefined,
+        visibility: 'public' as const,
+      };
+    });
+
+  const usedTagIds = new Set<string>();
+  for (const ev of safeEvents) {
+    for (const id of ev.tagIds) usedTagIds.add(id);
+  }
+  // Include ancestors of used tags so nested tag hierarchy stays intact
+  const tagById = new Map(world.tags.map((t) => [t.id, t]));
+  for (const id of Array.from(usedTagIds)) {
+    let p = tagById.get(id)?.parentTagId;
+    while (p && !usedTagIds.has(p)) {
+      usedTagIds.add(p);
+      p = tagById.get(p)?.parentTagId;
+    }
+  }
+
+  const isFullWorld = events.length === world.events.length && !playerSafe;
+  return {
+    ...world,
+    name: scopeTitle && !isFullWorld ? `${world.name} (${scopeTitle})` : world.name,
+    discordWebhookUrl: playerSafe ? undefined : world.discordWebhookUrl,
+    tags: isFullWorld ? world.tags : world.tags.filter((t) => usedTagIds.has(t.id)),
+    events: safeEvents,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function generateTextByFormat(
+  format: TextExportFormat,
+  world: WorldProject,
+  events: TimelineEvent[],
+  options: ExportScopeOptions
+): { content: string; extension: string; mime: string } {
+  switch (format) {
+    case 'plain':
+      return {
+        content: generatePlainText(world, events, options),
+        extension: 'txt',
+        mime: 'text/plain;charset=utf-8',
+      };
+    case 'discord':
+      return {
+        content: generateDiscordMarkdown(world, events, options),
+        extension: 'md',
+        mime: 'text/markdown;charset=utf-8',
+      };
+    case 'markdown':
+      return {
+        content: generateStandardMarkdown(world, events, options),
+        extension: 'md',
+        mime: 'text/markdown;charset=utf-8',
+      };
+    case 'csv':
+      return {
+        content: generateCsv(world, events, options),
+        extension: 'csv',
+        mime: 'text/csv;charset=utf-8',
+      };
+    case 'bbcode':
+      return {
+        content: generateBbcode(world, events, options),
+        extension: 'txt',
+        mime: 'text/plain;charset=utf-8',
+      };
+    case 'json':
+      return {
+        content: generateSanitizedJson(world, events, options),
+        extension: 'json',
+        mime: 'application/json;charset=utf-8',
+      };
+  }
+}
+
 const DISCORD_THEME_COLORS: Record<HandoutTheme, number> = {
   obsidian: 0xd4a853,
   parchment: 0xb45309,
@@ -162,7 +528,6 @@ export function generateDiscordWebhookPayload(
   const items = prepareExportEvents(world, events, options.playerSafe);
   const color = DISCORD_THEME_COLORS[theme];
 
-  // Group into era-scoped embeds (max 10 embeds per Discord webhook message)
   const eraGroups: Array<{ eraName: string; eraAbbr: string; entries: SanitizedExportEvent[] }> = [];
   for (const item of items) {
     const existing = eraGroups[eraGroups.length - 1];
@@ -239,11 +604,6 @@ function escapeHtml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
-/**
- * Generates a self-contained single-file interactive HTML chronicle
- * that DMs can upload directly to Discord. DM secrets are stripped
- * before serialization whenever playerSafe === true.
- */
 export function generateStandaloneHtml(
   world: WorldProject,
   events: TimelineEvent[],

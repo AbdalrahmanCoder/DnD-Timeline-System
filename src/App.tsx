@@ -3,6 +3,7 @@ import {
   BookOpen,
   Compass,
   Eye,
+  FolderSync,
   GitFork,
   Plus,
   ScrollText,
@@ -22,11 +23,13 @@ import type {
   WorldProject,
 } from './types';
 import { computeTagStoryAnalytics, filterEvents } from './utils/filtering';
+import { wouldCreateTagCycle } from './utils/nesting';
 import { loadWorldFromStorage, saveWorldToStorage } from './utils/storage';
 import { ChronicleView } from './components/ChronicleView';
 import { DossierView } from './components/DossierView';
 import { EventDrawer } from './components/EventDrawer';
 import { ExportModal } from './components/ExportModal';
+import { FileTransferModal } from './components/FileTransferModal';
 import { StoryFocusBanner } from './components/StoryFocusBanner';
 import { SwimlanesView } from './components/SwimlanesView';
 import { TagModal } from './components/TagModal';
@@ -43,7 +46,7 @@ export default function App() {
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [focusedTagId, setFocusedTagId] = useState<string | null>(null);
   const [matchMode, setMatchMode] = useState<FilterMatchMode>('AND');
-  const [includeSubRegions, setIncludeSubRegions] = useState(true);
+  const [includeNestedTags, setIncludeNestedTags] = useState(true);
   const [eraFilterId, setEraFilterId] = useState<string | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -60,6 +63,7 @@ export default function App() {
   }>({ open: false, tag: null, defaultCategory: 'character' });
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [fileModalOpen, setFileModalOpen] = useState(false);
   const [exportState, setExportState] = useState<{
     open: boolean;
     overrideTagId?: string;
@@ -73,7 +77,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const id = setTimeout(() => setToast(null), 2600);
+    const id = setTimeout(() => setToast(null), 2800);
     return () => clearTimeout(id);
   }, [toast]);
 
@@ -91,13 +95,12 @@ export default function App() {
         matchMode,
         searchQuery,
         isPlayerView,
-        includeSubRegions,
+        includeSubRegions: includeNestedTags,
         eraFilterId,
       }),
-    [world, selectedTagIds, matchMode, searchQuery, isPlayerView, includeSubRegions, eraFilterId]
+    [world, selectedTagIds, matchMode, searchQuery, isPlayerView, includeNestedTags, eraFilterId]
   );
 
-  // Automatically show Story Focus Banner if user focused a tag OR filtered down to 1 tag
   const activeFocusTag = useMemo(() => {
     if (focusedTagId) return tagMap.get(focusedTagId) ?? null;
     if (selectedTagIds.length === 1) return tagMap.get(selectedTagIds[0]) ?? null;
@@ -118,7 +121,6 @@ export default function App() {
     [world.events, isPlayerView]
   );
 
-  // Scope label for Discord Export Modal
   const exportScope = useMemo(() => {
     if (exportState.overrideTagId) {
       const tag = tagMap.get(exportState.overrideTagId);
@@ -149,13 +151,12 @@ export default function App() {
       title = era ? `${era.name} (${era.abbreviation})` : undefined;
     }
 
-    // Pass unfiltered-by-player-view matching events to ExportModal so ExportModal's own Player-Safe toggle controls stripping
     const eventsForExport = filterEvents(world, {
       selectedTagIds,
       matchMode,
       searchQuery,
       isPlayerView: false,
-      includeSubRegions,
+      includeSubRegions: includeNestedTags,
       eraFilterId,
     });
 
@@ -165,7 +166,7 @@ export default function App() {
     selectedTagIds,
     matchMode,
     searchQuery,
-    includeSubRegions,
+    includeNestedTags,
     eraFilterId,
     world,
     tagMap,
@@ -187,6 +188,31 @@ export default function App() {
     setFocusedTagId(tagId);
     setSelectedTagIds([tagId]);
     setViewMode('chronicle');
+  };
+
+  const handleNestTag = (childTagId: string, newParentTagId: string | undefined) => {
+    const child = tagMap.get(childTagId);
+    if (!child || child.isSystemMajor) return;
+    if (child.parentTagId === newParentTagId) return;
+    if (newParentTagId && wouldCreateTagCycle(childTagId, newParentTagId, world.tags)) {
+      notify('Cannot nest a tag inside itself or its own sub-tag.');
+      return;
+    }
+
+    setWorld((prev) => ({
+      ...prev,
+      tags: prev.tags.map((t) =>
+        t.id === childTagId ? { ...t, parentTagId: newParentTagId } : t
+      ),
+      updatedAt: new Date().toISOString(),
+    }));
+
+    if (newParentTagId) {
+      const parent = tagMap.get(newParentTagId);
+      notify(`Nested "${child.name}" inside "${parent?.name ?? 'parent tag'}"`);
+    } else {
+      notify(`Moved "${child.name}" back to top level`);
+    }
   };
 
   const handleSaveEvent = (saved: TimelineEvent) => {
@@ -279,17 +305,11 @@ export default function App() {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    // If parent event is hidden by current filter, open it in drawer
     const target = world.events.find((e) => e.id === eventId);
     if (target) {
       setEventDrawerState({ open: true, event: target });
     }
   };
-
-  const regionTags = useMemo(
-    () => world.tags.filter((t) => t.category === 'region'),
-    [world.tags]
-  );
 
   return (
     <div
@@ -314,11 +334,11 @@ export default function App() {
               <span className="font-display text-base sm:text-lg text-[#f8f2e4] truncate group-hover:text-[#f0cc7a] transition-colors">
                 {world.name}
               </span>
-              <span className="hidden md:inline-block text-[10px] font-mono-num uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#1b2232] text-[#8d99b0] border border-[#2a344a]">
+              <span className="hidden xl:inline-block text-[10px] font-mono-num uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#1b2232] text-[#8d99b0] border border-[#2a344a]">
                 Otto
               </span>
             </div>
-            <p className="hidden lg:block text-[11px] text-[#7c88a0] truncate max-w-[300px]">
+            <p className="hidden xl:block text-[11px] text-[#7c88a0] truncate max-w-[260px]">
               {world.subtitle}
             </p>
           </button>
@@ -349,8 +369,8 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Right Controls: DM/Player View, Export, New Event, Settings */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right Controls: DM/Player View, Save/Load File, Export, New Event, Settings */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* DM vs Player View Switch */}
           <div
             className="inline-flex rounded-lg bg-[#0b0f17] p-0.5 border border-[#232c40]"
@@ -359,36 +379,46 @@ export default function App() {
             <button
               type="button"
               onClick={() => setIsPlayerView(false)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 !isPlayerView
                   ? 'bg-[#d4a853]/22 text-[#f8e6bd]'
                   : 'text-[#8490a8] hover:text-[#dce2ee]'
               }`}
             >
               <Shield className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">DM View</span>
+              <span className="hidden lg:inline">DM</span>
             </button>
             <button
               type="button"
               onClick={() => setIsPlayerView(true)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 isPlayerView
                   ? 'bg-[#0d9488]/28 text-[#99f6e4]'
                   : 'text-[#8490a8] hover:text-[#dce2ee]'
               }`}
             >
               <Eye className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Player View</span>
+              <span className="hidden lg:inline">Player</span>
             </button>
           </div>
 
           <button
             type="button"
+            onClick={() => setFileModalOpen(true)}
+            title="Save timeline to a file or upload a saved .otto.json file"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#161e2e] hover:bg-[#1f2940] border border-[#2d3a55] text-xs font-medium text-[#dce3f0] transition-colors cursor-pointer"
+          >
+            <FolderSync className="w-3.5 h-3.5 text-[#60a5fa]" />
+            <span className="hidden md:inline">Save / Load</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setExportState({ open: true })}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1a2234] hover:bg-[#232e46] border border-[#314060] text-xs font-medium text-[#e8e3d5] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1a2234] hover:bg-[#232e46] border border-[#314060] text-xs font-medium text-[#e8e3d5] transition-colors cursor-pointer"
           >
             <Share2 className="w-3.5 h-3.5 text-[#d4a853]" />
-            <span className="hidden sm:inline">Discord Export</span>
+            <span className="hidden sm:inline">Export</span>
           </button>
 
           {!isPlayerView && (
@@ -437,7 +467,7 @@ export default function App() {
           selectedTagIds={selectedTagIds}
           focusedTagId={activeFocusTag?.id ?? null}
           matchMode={matchMode}
-          includeSubRegions={includeSubRegions}
+          includeNestedTags={includeNestedTags}
           eraFilterId={eraFilterId}
           searchQuery={searchQuery}
           isPlayerView={isPlayerView}
@@ -448,7 +478,7 @@ export default function App() {
           }}
           onFocusTagStory={handleFocusTagStory}
           onSetMatchMode={setMatchMode}
-          onToggleIncludeSubRegions={() => setIncludeSubRegions((v) => !v)}
+          onToggleIncludeNestedTags={() => setIncludeNestedTags((v) => !v)}
           onSetEraFilter={setEraFilterId}
           onSetSearchQuery={setSearchQuery}
           onCreateTag={(cat) =>
@@ -457,6 +487,7 @@ export default function App() {
           onEditTag={(tag) =>
             setTagModalState({ open: true, tag, defaultCategory: tag.category })
           }
+          onNestTag={handleNestTag}
         />
 
         {/* Scrollable Primary Canvas */}
@@ -610,12 +641,35 @@ export default function App() {
         <TagModal
           existingTag={tagModalState.tag}
           defaultCategory={tagModalState.defaultCategory}
-          regionTags={regionTags}
+          allTags={world.tags}
           onSave={handleSaveTag}
           onDelete={handleDeleteTag}
           onClose={() =>
             setTagModalState({ open: false, tag: null, defaultCategory: 'character' })
           }
+        />
+      )}
+
+      {/* Save / Upload Timeline File Modal */}
+      {fileModalOpen && (
+        <FileTransferModal
+          world={world}
+          filteredEvents={exportScope.events}
+          filterScopeTitle={exportScope.title}
+          onReplaceWorld={(incoming) => {
+            setWorld(incoming);
+            setSelectedTagIds([]);
+            setFocusedTagId(null);
+            setEraFilterId('all');
+            setSearchQuery('');
+            notify(`Loaded timeline "${incoming.name}"`);
+          }}
+          onMergeWorld={(merged, msg) => {
+            setWorld(merged);
+            notify(msg);
+          }}
+          onNotify={notify}
+          onClose={() => setFileModalOpen(false)}
         />
       )}
 
@@ -647,7 +701,7 @@ export default function App() {
         />
       )}
 
-      {/* Discord & Player Export Modal */}
+      {/* Export & Share Modal */}
       {exportState.open && (
         <ExportModal
           world={world}

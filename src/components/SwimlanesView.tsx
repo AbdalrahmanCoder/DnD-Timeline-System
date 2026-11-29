@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { SwimlaneGroupBy, Tag, TimelineEvent, WorldProject } from '../types';
 import {
+  formatDateRange,
   formatTimeGap,
   formatWorldDate,
   getEraById,
@@ -26,6 +27,13 @@ interface SwimlanesViewProps {
   isPlayerView: boolean;
   onSelectEvent: (event: TimelineEvent) => void;
   onFocusTagStory: (tagId: string) => void;
+}
+
+interface PlacedSpanBar {
+  event: TimelineEvent;
+  startCol: number;
+  endCol: number; // inclusive
+  overlappingCount: number;
 }
 
 export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
@@ -51,7 +59,7 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
     [world.tags]
   );
 
-  // Build compressed chronological columns (one column per distinct event tick)
+  // Build compressed chronological columns (one column per distinct start tick)
   const columns = useMemo(() => {
     const cols: Array<{
       key: string;
@@ -87,46 +95,91 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
     return cols;
   }, [events, world.calendar]);
 
-  // Build swimlane rows
-  const lanes = useMemo(() => {
-    const rawTags = world.tags.filter((t) => t.category === groupBy);
+  // Identify multi-column spanning events so they stretch across all overlapped date columns
+  const spanPlacementMap = useMemo(() => {
+    const map = new Map<string, PlacedSpanBar>();
+    if (columns.length === 0) return map;
 
-    // Order regions with children beneath parents
-    let ordered: Tag[];
-    if (groupBy === 'region') {
-      const roots = rawTags
-        .filter((r) => !r.parentTagId || !rawTags.some((p) => p.id === r.parentTagId))
-        .sort((a, b) => a.name.localeCompare(b.name));
-      ordered = [];
-      for (const root of roots) {
-        ordered.push(root);
-        ordered.push(
-          ...rawTags
-            .filter((r) => r.parentTagId === root.id)
-            .sort((a, b) => a.name.localeCompare(b.name))
-        );
+    for (const ev of events) {
+      if (!ev.endDate) continue;
+      const startTick = toEpochTick(ev.startDate, world.calendar);
+      const endTick = toEpochTick(ev.endDate, world.calendar);
+      if (endTick <= startTick) continue;
+
+      let startCol = columns.findIndex((c) => Math.abs(c.tick - startTick) < 0.001);
+      if (startCol === -1) {
+        startCol = columns.findIndex((c) => c.tick >= startTick);
       }
-    } else {
-      ordered = [...rawTags].sort((a, b) => a.name.localeCompare(b.name));
-    }
+      if (startCol === -1) continue;
 
-    const mapped = ordered.map((tag) => {
-      const directSet = new Set([tag.id]);
-      const matchingEvents = events.filter((ev) =>
-        ev.tagIds.some((tid) => directSet.has(tid))
-      );
+      let endCol = startCol;
+      for (let i = startCol; i < columns.length; i++) {
+        if (columns[i].tick <= endTick + 1e-6) {
+          endCol = i;
+        } else {
+          break;
+        }
+      }
+
+      if (endCol > startCol) {
+        const overlappingCount = events.filter((other) => {
+          if (other.id === ev.id) return false;
+          const ot = toEpochTick(other.startDate, world.calendar);
+          return ot >= startTick - 1e-6 && ot <= endTick + 1e-6;
+        }).length;
+
+        map.set(ev.id, {
+          event: ev,
+          startCol,
+          endCol,
+          overlappingCount,
+        });
+      }
+    }
+    return map;
+  }, [events, columns, world.calendar]);
+
+  // Build swimlane rows
+  const { lanes, hiddenLaneCount } = useMemo(() => {
+    const rawTags = world.tags.filter((t) => t.category === groupBy);
+    const idSet = new Set(rawTags.map((t) => t.id));
+
+    // Order hierarchically if parent is in the same category
+    const roots = rawTags
+      .filter((r) => !r.parentTagId || !idSet.has(r.parentTagId))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    const ordered: Array<{ tag: Tag; depth: number }> = [];
+    const visited = new Set<string>();
+    const pushRecursive = (t: Tag, depth: number) => {
+      if (visited.has(t.id)) return;
+      visited.add(t.id);
+      ordered.push({ tag: t, depth });
+      const children = rawTags
+        .filter((c) => c.parentTagId === t.id)
+        .sort((a, b) => a.name.localeCompare(b.name));
+      for (const child of children) pushRecursive(child, depth + 1);
+    };
+    for (const r of roots) pushRecursive(r, 0);
+    for (const t of rawTags) pushRecursive(t, 0);
+
+    const mapped = ordered.map(({ tag, depth }) => {
+      const matchingEvents = events.filter((ev) => ev.tagIds.includes(tag.id));
       return {
         tag,
+        depth,
         eventIds: new Set(matchingEvents.map((e) => e.id)),
         count: matchingEvents.length,
-        isChild: Boolean(tag.parentTagId),
       };
     });
 
-    return hideEmptyLanes ? mapped.filter((l) => l.count > 0) : mapped;
+    const active = mapped.filter((l) => l.count > 0);
+    return {
+      lanes: hideEmptyLanes ? active : mapped,
+      hiddenLaneCount: mapped.length - active.length,
+    };
   }, [world.tags, groupBy, events, hideEmptyLanes]);
 
-  // Major pinned lane event ids
   const majorEventIds = useMemo(() => {
     const ids = new Set<string>();
     for (const ev of events) {
@@ -135,7 +188,6 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
     return ids;
   }, [events, majorTagIds]);
 
-  // Count how many visible lanes each event appears in (for cross-lane indicator)
   const eventLaneCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const ev of events) {
@@ -149,12 +201,189 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
     return counts;
   }, [events, lanes, pinMajorLane, majorEventIds]);
 
-  // Also check if any events match none of the visible lanes
-  const unassignedEvents = useMemo(() => {
-    return events.filter((ev) => (eventLaneCounts.get(ev.id) ?? 0) === 0);
-  }, [events, eventLaneCounts]);
+  const unassignedEvents = useMemo(
+    () => events.filter((ev) => (eventLaneCounts.get(ev.id) ?? 0) === 0),
+    [events, eventLaneCounts]
+  );
 
   const colWidth = compact ? 156 : 215;
+
+  const renderLaneTrackArea = (
+    laneKey: string,
+    laneEventIds: Set<string>,
+    accentColor: string,
+    isMasterLane: boolean
+  ) => {
+    const laneSpans = events
+      .filter((ev) => laneEventIds.has(ev.id) && spanPlacementMap.has(ev.id))
+      .map((ev) => spanPlacementMap.get(ev.id)!);
+
+    return (
+      <div
+        className={`relative border-b ${
+          isMasterLane ? 'bg-[#14130f]/80 border-[#25221a]' : 'border-[#1a2130]'
+        }`}
+        style={{ gridColumn: `2 / span ${columns.length}` }}
+      >
+        {/* Multi-column Spanning Event Bars stretching across overlapped dates */}
+        {laneSpans.length > 0 && (
+          <div
+            className="grid gap-y-1.5 pt-2 pb-1 px-0"
+            style={{
+              gridTemplateColumns: `repeat(${columns.length}, ${colWidth}px)`,
+            }}
+          >
+            {laneSpans.map((span) => {
+              const ev = span.event;
+              const isHovered = hoveredEventId === ev.id;
+              const sharedCount = eventLaneCounts.get(ev.id) ?? 1;
+              return (
+                <div
+                  key={`${laneKey}-span-${ev.id}`}
+                  style={{
+                    gridColumn: `${span.startCol + 1} / ${span.endCol + 2}`,
+                  }}
+                  className="px-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectEvent(ev)}
+                    onMouseEnter={() => setHoveredEventId(ev.id)}
+                    onMouseLeave={() => setHoveredEventId(null)}
+                    style={{
+                      borderColor: isHovered ? '#f7dca0' : `${accentColor}88`,
+                      background: isMasterLane
+                        ? `linear-gradient(90deg, rgba(212,168,83,0.28), rgba(212,168,83,0.14))`
+                        : `linear-gradient(90deg, ${accentColor}30, ${accentColor}16)`,
+                      boxShadow: isHovered ? `0 0 18px ${accentColor}55` : undefined,
+                    }}
+                    className="w-full text-left rounded-lg border px-3 py-1.5 flex items-center justify-between gap-3 transition-all cursor-pointer hover:brightness-115"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: accentColor }}
+                      />
+                      <span className="text-xs font-semibold text-[#fdf5e0] truncate">
+                        {ev.title}
+                      </span>
+                      <span className="font-mono-num text-[10px] text-[#cfd7e8] opacity-85 shrink-0">
+                        {formatDateRange(ev.startDate, ev.endDate, world.calendar, 'compact')}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 text-[10px]">
+                      {span.overlappingCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-black/30 text-[#93ddfd] font-mono-num">
+                          {span.overlappingCount} overlapping
+                        </span>
+                      )}
+                      {sharedCount > 1 && (
+                        <span className="inline-flex items-center gap-0.5 text-[#f3d48c] font-mono-num">
+                          <Link2 className="w-2.5 h-2.5" />
+                          {sharedCount}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Standard Point / Single-Column Event Cells */}
+        <div
+          className="grid"
+          style={{
+            gridTemplateColumns: `repeat(${columns.length}, ${colWidth}px)`,
+          }}
+        >
+          {columns.map((col) => {
+            const cellEvents = col.events.filter(
+              (e) => laneEventIds.has(e.id) && !spanPlacementMap.has(e.id)
+            );
+            return (
+              <div
+                key={`${laneKey}-${col.key}`}
+                className={`border-r p-2 flex flex-col gap-1.5 justify-center relative ${
+                  isMasterLane ? 'border-[#25221a]' : 'border-[#1a2130]'
+                } ${laneSpans.length > 0 ? 'min-h-[54px]' : 'min-h-[72px]'}`}
+              >
+                {!isMasterLane && (
+                  <div
+                    className="absolute left-0 right-0 top-1/2 h-[1px] pointer-events-none opacity-20"
+                    style={{ backgroundColor: accentColor }}
+                  />
+                )}
+
+                {cellEvents.map((ev) => {
+                  const sharedCount = eventLaneCounts.get(ev.id) ?? 1;
+                  const isHovered = hoveredEventId === ev.id;
+                  return (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => onSelectEvent(ev)}
+                      onMouseEnter={() => setHoveredEventId(ev.id)}
+                      onMouseLeave={() => setHoveredEventId(null)}
+                      style={{
+                        borderColor: isHovered
+                          ? '#f3d48c'
+                          : isMasterLane
+                            ? 'rgba(212,168,83,0.45)'
+                            : `${accentColor}66`,
+                        backgroundColor: isHovered
+                          ? isMasterLane
+                            ? 'rgba(212,168,83,0.25)'
+                            : `${accentColor}30`
+                          : isMasterLane
+                            ? '#211d14'
+                            : '#151c2a',
+                        boxShadow: isHovered ? `0 0 18px ${accentColor}55` : undefined,
+                      }}
+                      className={`relative z-1 text-left rounded-lg border px-2.5 py-1.5 transition-all cursor-pointer ${
+                        isHovered ? 'scale-[1.03]' : 'hover:brightness-115'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-1">
+                        <span className="text-[11px] font-medium text-[#f1ebdc] leading-tight line-clamp-2">
+                          {ev.title}
+                        </span>
+                        {ev.visibility === 'dm_secret' && !isPlayerView && (
+                          <EyeOff className="w-3 h-3 text-[#c084fc] shrink-0 mt-0.5" />
+                        )}
+                        {ev.visibility === 'myth' && (
+                          <HelpCircle className="w-3 h-3 text-[#fbbf24] shrink-0 mt-0.5" />
+                        )}
+                      </div>
+
+                      {!compact && (
+                        <div className="flex items-center justify-between gap-1 mt-1 text-[10px] text-[#909cb3]">
+                          <span className="truncate">
+                            {ev.endDate ? 'Short Span' : ev.subtitle ?? ev.locationNote ?? ''}
+                          </span>
+                          {sharedCount > 1 && (
+                            <span
+                              className="inline-flex items-center gap-0.5 font-mono-num shrink-0"
+                              style={{ color: isHovered ? '#f7dca0' : accentColor }}
+                              title={`Appears across ${sharedCount} parallel tracks`}
+                            >
+                              <Link2 className="w-2.5 h-2.5" />
+                              {sharedCount}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -206,13 +435,14 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
           <button
             type="button"
             onClick={() => setHideEmptyLanes((v) => !v)}
+            title="Hide rows that have 0 events under your current filter"
             className={`px-2.5 py-1 rounded-lg border text-xs transition-colors cursor-pointer ${
               hideEmptyLanes
                 ? 'bg-[#1d2536] border-[#384666] text-[#dfe5f2]'
                 : 'bg-[#171d2a] border-[#273147] text-[#8c97ad]'
             }`}
           >
-            Active Lanes Only
+            Hide Empty Lanes{hiddenLaneCount > 0 ? ` (${hiddenLaneCount})` : ''}
           </button>
 
           <button
@@ -227,11 +457,11 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
         </div>
       </div>
 
-      {/* Hover helper note */}
-      <div className="flex items-center justify-between text-xs text-[#8894ab] px-1">
+      {/* Helper note */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#8894ab] px-1">
         <span className="inline-flex items-center gap-1.5">
           <Link2 className="w-3.5 h-3.5 text-[#d4a853]" />
-          Hover an event appearing in multiple tracks (e.g. a battle between Florence &amp; Rosenmark) to highlight cross-lane intersections.
+          Multi-year spans stretch horizontally over overlapping events. Hover shared events to highlight cross-lane intersections.
         </span>
         <span className="font-mono-num text-[11px]">
           {columns.length} time stops · {lanes.length + (pinMajorLane ? 1 : 0)} tracks
@@ -301,57 +531,17 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
                   </span>
                 </div>
 
-                {columns.map((col) => {
-                  const cellEvents = col.events.filter((e) => majorEventIds.has(e.id));
-                  return (
-                    <div
-                      key={`major-${col.key}`}
-                      className="bg-[#14130f]/80 border-b border-r border-[#25221a] p-2 flex flex-col gap-1.5 justify-center min-h-[76px]"
-                    >
-                      {cellEvents.map((ev) => {
-                        const sharedCount = eventLaneCounts.get(ev.id) ?? 1;
-                        const isHovered = hoveredEventId === ev.id;
-                        return (
-                          <button
-                            key={ev.id}
-                            type="button"
-                            onClick={() => onSelectEvent(ev)}
-                            onMouseEnter={() => setHoveredEventId(ev.id)}
-                            onMouseLeave={() => setHoveredEventId(null)}
-                            className={`text-left rounded-lg border px-2.5 py-1.5 transition-all cursor-pointer ${
-                              isHovered
-                                ? 'bg-[#d4a853]/25 border-[#f3d48c] shadow-[0_0_16px_rgba(212,168,83,0.4)] scale-[1.02]'
-                                : 'bg-[#211d14] border-[#d4a853]/45 hover:border-[#d4a853]'
-                            }`}
-                          >
-                            <div className="text-[11px] font-semibold text-[#fdf2d6] leading-tight line-clamp-2">
-                              {ev.title}
-                            </div>
-                            <div className="flex items-center justify-between mt-1 text-[10px] text-[#cbb686]">
-                              <span>{ev.endDate ? 'Span Arc' : ev.subtitle ?? 'Major'}</span>
-                              {sharedCount > 1 && (
-                                <span className="inline-flex items-center gap-0.5 text-[#f3d48c]">
-                                  <Link2 className="w-2.5 h-2.5" />
-                                  {sharedCount}
-                                </span>
-                              )}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
+                {renderLaneTrackArea('major', majorEventIds, '#d4a853', true)}
               </>
             )}
 
             {/* Dynamic Regional / Character / Faction Lanes */}
-            {lanes.map(({ tag, eventIds, count, isChild }) => (
+            {lanes.map(({ tag, depth, eventIds, count }) => (
               <React.Fragment key={tag.id}>
                 <div className="sticky left-0 z-10 bg-[#121722] border-b border-r border-[#21293b] px-4 py-3 flex items-center justify-between gap-2 group">
-                  <div className={`min-w-0 ${isChild ? 'pl-3' : ''}`}>
+                  <div className="min-w-0" style={{ paddingLeft: `${depth * 12}px` }}>
                     <div className="flex items-center gap-2">
-                      {isChild && <span className="text-[#56637d] text-xs -ml-2">↳</span>}
+                      {depth > 0 && <span className="text-[#56637d] text-xs -ml-2">↳</span>}
                       <span
                         className="w-2.5 h-2.5 rounded-full shrink-0"
                         style={{ backgroundColor: tag.color }}
@@ -381,75 +571,7 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
                   </div>
                 </div>
 
-                {columns.map((col) => {
-                  const cellEvents = col.events.filter((e) => eventIds.has(e.id));
-                  return (
-                    <div
-                      key={`${tag.id}-${col.key}`}
-                      className="border-b border-r border-[#1a2130] p-2 flex flex-col gap-1.5 justify-center min-h-[72px] relative"
-                    >
-                      {/* Subtle track guide line */}
-                      <div
-                        className="absolute left-0 right-0 top-1/2 h-[1px] pointer-events-none opacity-20"
-                        style={{ backgroundColor: tag.color }}
-                      />
-
-                      {cellEvents.map((ev) => {
-                        const sharedCount = eventLaneCounts.get(ev.id) ?? 1;
-                        const isHovered = hoveredEventId === ev.id;
-                        return (
-                          <button
-                            key={ev.id}
-                            type="button"
-                            onClick={() => onSelectEvent(ev)}
-                            onMouseEnter={() => setHoveredEventId(ev.id)}
-                            onMouseLeave={() => setHoveredEventId(null)}
-                            style={{
-                              borderColor: isHovered ? '#f3d48c' : `${tag.color}66`,
-                              backgroundColor: isHovered ? `${tag.color}30` : '#151c2a',
-                              boxShadow: isHovered
-                                ? `0 0 18px ${tag.color}55`
-                                : undefined,
-                            }}
-                            className={`relative z-1 text-left rounded-lg border px-2.5 py-1.5 transition-all cursor-pointer ${
-                              isHovered ? 'scale-[1.03]' : 'hover:brightness-115'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-1">
-                              <span className="text-[11px] font-medium text-[#f1ebdc] leading-tight line-clamp-2">
-                                {ev.title}
-                              </span>
-                              {ev.visibility === 'dm_secret' && !isPlayerView && (
-                                <EyeOff className="w-3 h-3 text-[#c084fc] shrink-0 mt-0.5" />
-                              )}
-                              {ev.visibility === 'myth' && (
-                                <HelpCircle className="w-3 h-3 text-[#fbbf24] shrink-0 mt-0.5" />
-                              )}
-                            </div>
-
-                            {!compact && (
-                              <div className="flex items-center justify-between gap-1 mt-1 text-[10px] text-[#909cb3]">
-                                <span className="truncate">
-                                  {ev.subtitle ?? ev.locationNote ?? ''}
-                                </span>
-                                {sharedCount > 1 && (
-                                  <span
-                                    className="inline-flex items-center gap-0.5 font-mono-num shrink-0"
-                                    style={{ color: isHovered ? '#f7dca0' : tag.color }}
-                                    title={`Appears across ${sharedCount} parallel tracks`}
-                                  >
-                                    <Link2 className="w-2.5 h-2.5" />
-                                    {sharedCount}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
+                {renderLaneTrackArea(tag.id, eventIds, tag.color, false)}
               </React.Fragment>
             ))}
 
@@ -462,28 +584,12 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
                     {unassignedEvents.length}
                   </span>
                 </div>
-                {columns.map((col) => {
-                  const cellEvents = col.events.filter(
-                    (e) => (eventLaneCounts.get(e.id) ?? 0) === 0
-                  );
-                  return (
-                    <div
-                      key={`other-${col.key}`}
-                      className="border-r border-[#1a2130] p-2 flex flex-col gap-1.5 justify-center min-h-[64px]"
-                    >
-                      {cellEvents.map((ev) => (
-                        <button
-                          key={ev.id}
-                          type="button"
-                          onClick={() => onSelectEvent(ev)}
-                          className="text-left rounded-lg border border-[#2a3348] bg-[#141925] px-2.5 py-1.5 text-[11px] text-[#d5dce8] hover:border-[#4b5b7d] cursor-pointer"
-                        >
-                          {ev.title}
-                        </button>
-                      ))}
-                    </div>
-                  );
-                })}
+                {renderLaneTrackArea(
+                  'other',
+                  new Set(unassignedEvents.map((e) => e.id)),
+                  '#64748b',
+                  false
+                )}
               </>
             )}
           </div>

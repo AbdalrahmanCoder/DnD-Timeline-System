@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import {
   PRESET_TAG_COLORS,
@@ -6,12 +6,13 @@ import {
   type Tag,
   type TagCategory,
 } from '../types';
+import { wouldCreateTagCycle } from '../utils/nesting';
 import { CategoryIcon } from './TagPill';
 
 interface TagModalProps {
   existingTag?: Tag | null;
   defaultCategory?: TagCategory;
-  regionTags: Tag[];
+  allTags: Tag[];
   onSave: (tag: Tag) => void;
   onDelete?: (tagId: string) => void;
   onClose: () => void;
@@ -22,7 +23,7 @@ const CATEGORIES: TagCategory[] = ['character', 'region', 'faction', 'theme', 'm
 export const TagModal: React.FC<TagModalProps> = ({
   existingTag,
   defaultCategory = 'character',
-  regionTags,
+  allTags,
   onSave,
   onDelete,
   onClose,
@@ -32,14 +33,21 @@ export const TagModal: React.FC<TagModalProps> = ({
     existingTag?.category ?? defaultCategory
   );
   const [color, setColor] = useState(
-    existingTag?.color ?? TAG_CATEGORY_META[existingTag?.category ?? defaultCategory].defaultColor
+    existingTag?.color ??
+      TAG_CATEGORY_META[existingTag?.category ?? defaultCategory].defaultColor
   );
   const [description, setDescription] = useState(existingTag?.description ?? '');
   const [parentTagId, setParentTagId] = useState(existingTag?.parentTagId ?? '');
 
-  const availableParents = regionTags.filter(
-    (r) => r.id !== existingTag?.id && r.parentTagId !== existingTag?.id
-  );
+  // Any tag can be nested inside any other tag (except itself or its own descendants)
+  const availableParents = useMemo(() => {
+    return allTags
+      .filter((candidate) => {
+        if (!existingTag) return true;
+        return !wouldCreateTagCycle(existingTag.id, candidate.id, allTags);
+      })
+      .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+  }, [allTags, existingTag]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,7 +60,7 @@ export const TagModal: React.FC<TagModalProps> = ({
       category,
       color,
       description: description.trim(),
-      parentTagId: category === 'region' && parentTagId ? parentTagId : undefined,
+      parentTagId: !existingTag?.isSystemMajor && parentTagId ? parentTagId : undefined,
       isSystemMajor: existingTag?.isSystemMajor ?? category === 'major',
     });
   };
@@ -123,20 +131,21 @@ export const TagModal: React.FC<TagModalProps> = ({
             </p>
           </div>
 
-          {category === 'region' && availableParents.length > 0 && (
+          {!existingTag?.isSystemMajor && availableParents.length > 0 && (
             <div>
               <label className="block text-xs font-medium text-[#b8c1d4] mb-1.5">
-                Parent Kingdom / Region <span className="text-[#6d788f]">(Optional sub-branch)</span>
+                Nested Inside Parent Tag{' '}
+                <span className="text-[#6d788f]">(Or drag tags in the sidebar)</span>
               </label>
               <select
                 value={parentTagId}
                 onChange={(e) => setParentTagId(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg bg-[#0d111a] border border-[#2b3449] text-sm text-[#f3ede0] focus:outline-none focus:border-[#d4a853]"
               >
-                <option value="">None (Top-level Kingdom / Region)</option>
-                {availableParents.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
+                <option value="">None (Top-level tag)</option>
+                {availableParents.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    [{TAG_CATEGORY_META[p.category].label}] {p.name}
                   </option>
                 ))}
               </select>
@@ -154,7 +163,9 @@ export const TagModal: React.FC<TagModalProps> = ({
                   type="button"
                   onClick={() => setColor(c)}
                   className={`w-6 h-6 rounded-full transition-transform cursor-pointer ${
-                    color === c ? 'scale-115 ring-2 ring-white ring-offset-2 ring-offset-[#131824]' : 'hover:scale-110'
+                    color === c
+                      ? 'scale-115 ring-2 ring-white ring-offset-2 ring-offset-[#131824]'
+                      : 'hover:scale-110'
                   }`}
                   style={{ backgroundColor: c }}
                   aria-label={`Color ${c}`}

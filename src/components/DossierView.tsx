@@ -99,8 +99,8 @@ export const DossierView: React.FC<DossierViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {dossiers.map((dossier) => {
-            const { tag, events, spanLabel, coOccurringTags } = dossier;
-            const parentRegion = tag.parentTagId ? tagMap.get(tag.parentTagId) : undefined;
+            const { tag, events, spanLabel, coOccurringTags, childRegions } = dossier;
+            const parentTag = tag.parentTagId ? tagMap.get(tag.parentTagId) : undefined;
 
             return (
               <div
@@ -116,7 +116,7 @@ export const DossierView: React.FC<DossierViewProps> = ({
                 >
                   <div className="flex items-start justify-between gap-2 mb-1.5">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
+                      <div className="flex flex-wrap items-center gap-2 mb-1">
                         <span
                           className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border"
                           style={{
@@ -128,9 +128,9 @@ export const DossierView: React.FC<DossierViewProps> = ({
                           <CategoryIcon category={tag.category} className="w-3 h-3" />
                           {TAG_CATEGORY_META[tag.category].label}
                         </span>
-                        {parentRegion && (
+                        {parentTag && (
                           <span className="text-[11px] text-[#8d98ae]">
-                            in {parentRegion.name}
+                            inside <strong className="text-[#cfd7e8]">{parentTag.name}</strong>
                           </span>
                         )}
                       </div>
@@ -151,7 +151,7 @@ export const DossierView: React.FC<DossierViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onExportTagArc(tag.id)}
-                        title="Export this story arc for Discord"
+                        title="Export this story arc"
                         className="p-1.5 rounded-lg text-[#8c97ad] hover:text-[#d4a853] hover:bg-[#222c42] cursor-pointer"
                       >
                         <Share2 className="w-3.5 h-3.5" />
@@ -163,6 +163,28 @@ export const DossierView: React.FC<DossierViewProps> = ({
                     <p className="text-xs text-[#b8c1d4] leading-relaxed mb-2.5">
                       {tag.description}
                     </p>
+                  )}
+
+                  {childRegions.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
+                      <span className="text-[10px] uppercase tracking-wider text-[#7f8ba3] font-semibold">
+                        Contains:
+                      </span>
+                      {childRegions.map((child) => (
+                        <button
+                          key={child.id}
+                          type="button"
+                          onClick={() => onFocusTagStory(child.id)}
+                          className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border border-[#2d3850] bg-[#171e2e] text-[#dfd8c8] hover:border-[#d4a853]/60 cursor-pointer"
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full"
+                            style={{ backgroundColor: child.color }}
+                          />
+                          {child.name}
+                        </button>
+                      ))}
+                    </div>
                   )}
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#9aa6bc]">

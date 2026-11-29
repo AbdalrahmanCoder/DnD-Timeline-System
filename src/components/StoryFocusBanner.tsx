@@ -105,7 +105,7 @@ export const StoryFocusBanner: React.FC<StoryFocusBannerProps> = ({
           {childRegions.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] uppercase tracking-wider text-[#8c97ad] font-semibold mr-1">
-                Sub-Regions:
+                Nested Tags:
               </span>
               {childRegions.map((child) => (
                 <TagPill

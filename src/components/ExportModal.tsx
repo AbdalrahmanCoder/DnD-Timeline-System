@@ -7,6 +7,9 @@ import {
   Crown,
   Download,
   FileCode2,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
   Image as ImageIcon,
   MessageSquare,
   Send,
@@ -16,10 +19,12 @@ import {
 } from 'lucide-react';
 import type { HandoutTheme, TimelineEvent, WorldProject } from '../types';
 import {
-  generateDiscordMarkdown,
+  buildShareableWorldFile,
   generateDiscordWebhookPayload,
   generateStandaloneHtml,
+  generateTextByFormat,
   prepareExportEvents,
+  type TextExportFormat,
 } from '../utils/exporters';
 import { downloadTextFile, slugifyFilename } from '../utils/storage';
 
@@ -32,7 +37,37 @@ interface ExportModalProps {
   onClose: () => void;
 }
 
-type ExportTab = 'markdown' | 'image' | 'webhook' | 'html';
+type ExportTab = 'text' | 'image' | 'webhook' | 'html' | 'file';
+
+const TEXT_FORMAT_META: Record<
+  TextExportFormat,
+  { label: string; shortDesc: string }
+> = {
+  plain: {
+    label: 'Plain Text (No Markdown)',
+    shortDesc: 'Zero #, *, `, >, or || symbols — ideal for Google Docs, Roll20, or plain chat.',
+  },
+  discord: {
+    label: 'Discord Markdown',
+    shortDesc: 'Formatted with Discord headings, subtext (-#), quotes, and ||spoilers||.',
+  },
+  markdown: {
+    label: 'Obsidian / Standard MD',
+    shortDesc: 'Clean Markdown with YAML frontmatter, #tags, and standard callouts.',
+  },
+  csv: {
+    label: 'CSV Spreadsheet',
+    shortDesc: 'Spreadsheet table ready for Excel, Google Sheets, or Airtable.',
+  },
+  bbcode: {
+    label: 'BBCode (Forums)',
+    shortDesc: 'Classic [b], [quote], and [spoiler] tags for RPG forums & campaign boards.',
+  },
+  json: {
+    label: 'Structured JSON',
+    shortDesc: 'Clean structured JSON array for VTT scripts, bots, or custom tools.',
+  },
+};
 
 const THEME_STYLES: Record<
   HandoutTheme,
@@ -87,7 +122,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onNotify,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<ExportTab>('markdown');
+  const [activeTab, setActiveTab] = useState<ExportTab>('text');
+  const [textFormat, setTextFormat] = useState<TextExportFormat>('plain');
   const [playerSafe, setPlayerSafe] = useState(true);
   const [includeTags, setIncludeTags] = useState(true);
   const [includeLocations, setIncludeLocations] = useState(true);
@@ -124,9 +160,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     [world, events, playerSafe]
   );
 
-  const discordMarkdown = useMemo(
-    () => generateDiscordMarkdown(world, events, exportOptions),
-    [world, events, exportOptions]
+  const textExport = useMemo(
+    () => generateTextByFormat(textFormat, world, events, exportOptions),
+    [textFormat, world, events, exportOptions]
   );
 
   const webhookPayload = useMemo(
@@ -161,7 +197,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       link.download = `${slugifyFilename(world.name)}${suffix}-handout.png`;
       link.href = dataUrl;
       link.click();
-      onNotify('Downloaded high-res Discord handout PNG!');
+      onNotify('Downloaded high-res handout PNG!');
     } catch (err) {
       onNotify(
         err instanceof Error ? `PNG export failed: ${err.message}` : 'PNG export failed.'
@@ -173,7 +209,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleSendWebhook = async () => {
     const url = webhookUrl.trim();
-    if (!url.startsWith('https://discord.com/api/webhooks/') && !url.startsWith('https://discordapp.com/api/webhooks/')) {
+    if (
+      !url.startsWith('https://discord.com/api/webhooks/') &&
+      !url.startsWith('https://discordapp.com/api/webhooks/')
+    ) {
       setWebhookStatus({
         type: 'error',
         message: 'Please enter a valid Discord Webhook URL (https://discord.com/api/webhooks/...).',
@@ -221,7 +260,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     onNotify('Downloaded standalone interactive HTML chronicle!');
   };
 
-  // Group sanitized events by era for the PNG preview
+  const handleDownloadOttoFile = () => {
+    const fileObj = buildShareableWorldFile(world, events, playerSafe, scopeTitle);
+    const suffix = scopeTitle ? `-${slugifyFilename(scopeTitle)}` : '';
+    const modeSuffix = playerSafe ? '-player-safe' : '';
+    downloadTextFile(
+      `${slugifyFilename(world.name)}${suffix}${modeSuffix}.otto.json`,
+      JSON.stringify(fileObj, null, 2),
+      'application/json'
+    );
+    onNotify('Downloaded re-uploadable .otto.json timeline file!');
+  };
+
   const eraGroups = useMemo(() => {
     const groups: Array<{
       eraName: string;
@@ -250,7 +300,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         <div className="px-5 py-4 border-b border-[#222a3c] flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="font-display text-xl text-[#f7f2e7]">
-              Discord &amp; Player Export Studio
+              Export &amp; Share Studio
             </h2>
             <p className="text-xs text-[#8d98ae]">
               Scope:{' '}
@@ -258,7 +308,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 {scopeTitle ?? 'Current Filtered View'}
               </span>{' '}
               · {sanitizedEvents.length}{' '}
-              {sanitizedEvents.length === 1 ? 'event' : 'events'} ready to share
+              {sanitizedEvents.length === 1 ? 'event' : 'events'} ready to export
             </p>
           </div>
 
@@ -303,20 +353,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
         {/* Export Tabs */}
         <div className="px-5 pt-3 border-b border-[#222a3c] bg-[#0f131d] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {(
               [
-                { id: 'markdown', label: 'Discord Markdown', icon: MessageSquare },
+                { id: 'text', label: 'Text & Data', icon: FileText },
                 { id: 'image', label: 'Handout PNG', icon: ImageIcon },
                 { id: 'webhook', label: 'Discord Webhook', icon: Send },
-                { id: 'html', label: 'Interactive Player HTML', icon: FileCode2 },
+                { id: 'html', label: 'Player HTML', icon: FileCode2 },
+                { id: 'file', label: 'Timeline File', icon: FileJson },
               ] as const
             ).map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
                   activeTab === id
                     ? 'border-[#d4a853] text-[#f8e6bd]'
                     : 'border-transparent text-[#8c97ad] hover:text-[#e8e3d5]'
@@ -347,7 +398,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               />
               Locations
             </label>
-            {!playerSafe && activeTab === 'markdown' && (
+            {!playerSafe && activeTab === 'text' && textFormat === 'discord' && (
               <label className="inline-flex items-center gap-1.5 cursor-pointer text-[#d8b4fe]">
                 <input
                   type="checkbox"
@@ -363,43 +414,76 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
         {/* Tab Content */}
         <div className="flex-1 overflow-y-auto p-5">
-          {/* TAB 1: DISCORD MARKDOWN */}
-          {activeTab === 'markdown' && (
-            <div className="space-y-3">
+          {/* TAB 1: MULTI-FORMAT TEXT & DATA EXPORTS */}
+          {activeTab === 'text' && (
+            <div className="space-y-3.5">
+              {/* Format Picker Pills */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'plain', icon: FileText },
+                    { id: 'discord', icon: MessageSquare },
+                    { id: 'markdown', icon: FileCode2 },
+                    { id: 'csv', icon: FileSpreadsheet },
+                    { id: 'bbcode', icon: Code2 },
+                    { id: 'json', icon: FileJson },
+                  ] as const
+                ).map(({ id, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setTextFormat(id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-all cursor-pointer ${
+                      textFormat === id
+                        ? 'bg-[#d4a853]/22 border-[#d4a853] text-[#f8e6bd]'
+                        : 'bg-[#171d2a] border-[#283247] text-[#9aa5ba] hover:text-white hover:border-[#3c4c6e]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {TEXT_FORMAT_META[id].label}
+                  </button>
+                ))}
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-[#95a0b5]">
-                  Formatted with Discord headings, subtext (`-#`), quotes, and inline tag badges—paste straight into `#world-lore` or a Forum post.
+                  {TEXT_FORMAT_META[textFormat].shortDesc}
                 </p>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      const suffix = scopeTitle ? `-${slugifyFilename(scopeTitle)}` : '';
                       downloadTextFile(
-                        `${slugifyFilename(world.name)}-discord.md`,
-                        discordMarkdown,
-                        'text/markdown;charset=utf-8'
-                      )
-                    }
+                        `${slugifyFilename(world.name)}${suffix}-${textFormat}.${textExport.extension}`,
+                        textExport.content,
+                        textExport.mime
+                      );
+                      onNotify(`Downloaded .${textExport.extension} export!`);
+                    }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1b2334] hover:bg-[#242f46] border border-[#2f3c58] text-xs text-[#e8e3d5] cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    Download .md
+                    Download .{textExport.extension}
                   </button>
                   <button
                     type="button"
                     onClick={() =>
-                      handleCopyText(discordMarkdown, 'Copied Discord Markdown to clipboard!')
+                      handleCopyText(
+                        textExport.content,
+                        `Copied ${TEXT_FORMAT_META[textFormat].label} to clipboard!`
+                      )
                     }
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#d4a853] hover:bg-[#e1b766] text-[#120e07] text-xs font-semibold cursor-pointer"
                   >
                     {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copied ? 'Copied!' : 'Copy for Discord'}
+                    {copied ? 'Copied!' : 'Copy Output'}
                   </button>
                 </div>
               </div>
 
-              <pre className="rounded-xl border border-[#252e42] bg-[#0b0e15] p-4 text-xs font-mono-num text-[#d8dfed] whitespace-pre-wrap overflow-x-auto leading-relaxed max-h-[430px] overflow-y-auto">
-                {discordMarkdown}
+              <pre className="rounded-xl border border-[#252e42] bg-[#0b0e15] p-4 text-xs font-mono-num text-[#d8dfed] whitespace-pre-wrap overflow-x-auto leading-relaxed max-h-[390px] overflow-y-auto">
+                {textExport.content}
               </pre>
             </div>
           )}
@@ -437,7 +521,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </button>
               </div>
 
-              {/* Capturable Handout Graphic */}
               <div className="rounded-xl border border-[#263046] bg-[#090c12] p-4 overflow-x-auto">
                 <div
                   ref={handoutRef}
@@ -452,7 +535,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     fontFamily: "'Segoe UI', system-ui, -apple-system, sans-serif",
                   }}
                 >
-                  {/* Handout Title Banner */}
                   <div
                     style={{
                       borderBottom: `2px solid ${themePalette.accent}66`,
@@ -516,7 +598,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Era Groups */}
                   {eraGroups.length === 0 ? (
                     <div
                       style={{
@@ -675,7 +756,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     ))
                   )}
 
-                  {/* Subtle Footer */}
                   <div
                     style={{
                       marginTop: '20px',
@@ -749,7 +829,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 )}
               </div>
 
-              {/* Discord Embed Mockup Preview */}
               <div className="rounded-xl bg-[#313338] p-4 space-y-3 border border-[#3f4147]">
                 <div className="flex items-center gap-2">
                   <div className="w-8 h-8 rounded-full bg-[#d4a853]/25 border border-[#d4a853]/60 flex items-center justify-center">
@@ -811,7 +890,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   </h3>
                   <p className="text-xs text-[#9ea8bc] leading-relaxed">
                     Exports a single zero-dependency HTML file you can drop directly into Discord. When players open it in their browser, they get live search and clickable Character/Region tag filters—and with{' '}
-                    <span className="text-[#5eead4] font-medium">Player-Safe ON</span>, DM secrets are completely removed before the file is even generated.
+                    <span className="text-[#5eead4] font-medium">Player-Safe ON</span>, DM secrets are completely removed before the file is generated.
                   </p>
                 </div>
 
@@ -843,6 +922,40 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     Download Interactive HTML Chronicle
                   </button>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: RE-UPLOADABLE TIMELINE FILE (.otto.json) */}
+          {activeTab === 'file' && (
+            <div className="max-w-2xl mx-auto py-4">
+              <div className="rounded-xl border border-[#252e42] bg-[#0e121b] p-5 space-y-4">
+                <div>
+                  <h3 className="font-display text-lg text-[#f7f2e7] mb-1">
+                    Re-Uploadable Otto Timeline File (.otto.json)
+                  </h3>
+                  <p className="text-xs text-[#9ea8bc] leading-relaxed">
+                    Downloads this exact timeline scope ({sanitizedEvents.length} events, custom calendar, and nested tag hierarchy) as a portable `.otto.json` file that can be uploaded back into Otto later or shared with players/co-DMs.
+                  </p>
+                </div>
+
+                <div className="rounded-lg bg-[#141a27] border border-[#27324a] px-3.5 py-2.5 text-xs text-[#b8c1d4]">
+                  Mode:{' '}
+                  <strong className={playerSafe ? 'text-[#5eead4]' : 'text-[#d8b4fe]'}>
+                    {playerSafe
+                      ? 'Player-Safe (DM secrets & notes stripped before saving)'
+                      : 'Full DM Archive (includes DM secrets & notes)'}
+                  </strong>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadOttoFile}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#d4a853] hover:bg-[#e1b766] text-[#120e07] text-xs font-semibold cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  Download .otto.json File
+                </button>
               </div>
             </div>
           )}
