@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_ROLE_PERMISSIONS,
   PRESET_TAG_COLORS,
   type CampaignPlayer,
   type FolderIconKind,
@@ -80,8 +81,10 @@ export const FolderModal: React.FC<FolderModalProps> = ({
     const created: CampaignPlayer = {
       id: `player-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       name: trimmed,
+      role: 'player',
       roleNote: newPlayerRole.trim() || undefined,
       color: palette[players.length % palette.length],
+      permissions: { ...DEFAULT_ROLE_PERMISSIONS.player },
     };
     onAddPlayer(created);
     setOwnerPlayerId(created.id);

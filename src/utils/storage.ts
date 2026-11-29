@@ -1,10 +1,14 @@
 import {
   createDefaultTagFolders,
   DEFAULT_FOLDER_IDS,
+  DEFAULT_ROLE_PERMISSIONS,
   type CampaignPlayer,
+  type CampaignRole,
+  type LockedViewerSnapshot,
   type LoreFolder,
   type MapEdge,
   type MapNode,
+  type PublicShareSettings,
   type Tag,
   type TimelineEvent,
   type WorldProject,
@@ -13,15 +17,44 @@ import { createDemoWorld } from '../data/demoWorld';
 
 const STORAGE_KEY = 'otto.chronicle.world.v1';
 
+interface LegacyAccessControl {
+  lockedToPlayerMode?: boolean;
+  accessLevel?: 'read_only' | 'folder_rename' | 'folder_contribute';
+  assignedPlayerId?: string;
+  allowPlayerExports?: boolean;
+  allowMapView?: boolean;
+}
+
+function normalizePlayer(raw: Partial<CampaignPlayer>, idx: number): CampaignPlayer {
+  const palette = ['#f59e0b', '#14b8a6', '#60a5fa', '#f472b6', '#a78bfa', '#34d399'];
+  const role: CampaignRole =
+    raw.role === 'co_dm' || raw.role === 'player' || raw.role === 'viewer'
+      ? raw.role
+      : 'player';
+  const defaults = DEFAULT_ROLE_PERMISSIONS[role];
+  return {
+    id: raw.id ?? `player-${idx}-${Date.now()}`,
+    name: raw.name ?? `Player ${idx + 1}`,
+    handle: raw.handle,
+    color: raw.color ?? palette[idx % palette.length],
+    role,
+    roleNote: raw.roleNote,
+    permissions: raw.permissions
+      ? { ...defaults, ...raw.permissions }
+      : { ...defaults },
+  };
+}
+
 /**
  * Ensures older saved worlds or `.otto.json` files migrate seamlessly into the
- * unified Tag Folder system without losing any custom tags, events, or worlds!
+ * website-ready Member Roles, Public Share Settings, and Unified Tag Folder schema.
  */
-export function normalizeWorldProject(raw: Partial<WorldProject>): WorldProject {
+export function normalizeWorldProject(
+  raw: Partial<WorldProject> & { accessControl?: LegacyAccessControl }
+): WorldProject {
   const demo = createDemoWorld();
   const isDemoId = raw.id === demo.id;
 
-  // Detect whether stored folders are already Tag Folders (have `semanticKind` & `icon`)
   const rawFolders = Array.isArray(raw.folders) ? raw.folders : [];
   const hasTagFolders =
     rawFolders.length > 0 &&
@@ -55,27 +88,79 @@ export function normalizeWorldProject(raw: Partial<WorldProject>): WorldProject 
     };
   });
 
+  const players: CampaignPlayer[] = Array.isArray(raw.players)
+    ? raw.players.map((p, idx) => normalizePlayer(p, idx))
+    : isDemoId
+      ? demo.players
+      : [];
+
+  const worldName = raw.name ?? 'Untitled Realm';
+  const shareSettings: PublicShareSettings = raw.shareSettings
+    ? {
+        enabled: Boolean(raw.shareSettings.enabled),
+        slug: raw.shareSettings.slug || slugifyFilename(worldName),
+        allowMapView: raw.shareSettings.allowMapView ?? true,
+        allowExports: raw.shareSettings.allowExports ?? true,
+        allowPublicFolderRename: Boolean(raw.shareSettings.allowPublicFolderRename),
+        defaultInviteRole: raw.shareSettings.defaultInviteRole ?? 'player',
+      }
+    : isDemoId
+      ? demo.shareSettings
+      : {
+          enabled: false,
+          slug: slugifyFilename(worldName),
+          allowMapView: true,
+          allowExports: true,
+          allowPublicFolderRename: false,
+          defaultInviteRole: 'player',
+        };
+
+  // Migrate legacy `accessControl` snapshot if loading an older player-locked `.otto.json`
+  let lockedSnapshot: LockedViewerSnapshot | undefined = raw.lockedSnapshot;
+  if (!lockedSnapshot && raw.accessControl?.lockedToPlayerMode) {
+    const legacy = raw.accessControl;
+    const matched = legacy.assignedPlayerId
+      ? players.find((p) => p.id === legacy.assignedPlayerId)
+      : undefined;
+    lockedSnapshot = {
+      actorType: matched ? 'member' : 'public_link',
+      memberId: matched?.id,
+      memberName: matched?.name,
+      role: matched ? 'player' : 'viewer',
+      permissions: {
+        canViewDmSecrets: false,
+        canRenamePermittedFolders:
+          legacy.accessLevel === 'folder_rename' ||
+          legacy.accessLevel === 'folder_contribute',
+        canContributeOwnedFolders: legacy.accessLevel === 'folder_contribute',
+        canViewMap: legacy.allowMapView ?? true,
+        canExportHandouts: legacy.allowPlayerExports ?? true,
+      },
+    };
+  }
+
   return {
     id: raw.id ?? `world-${Date.now()}`,
-    name: raw.name ?? 'Untitled Realm',
+    name: worldName,
     subtitle: raw.subtitle ?? '',
     calendar: raw.calendar ?? demo.calendar,
     tags,
     events: Array.isArray(raw.events) ? raw.events : [],
-    players: Array.isArray(raw.players) ? raw.players : isDemoId ? demo.players : [],
+    players,
     folders,
+    shareSettings,
     mapConfig:
       raw.mapConfig && Array.isArray(raw.mapConfig.nodes)
         ? {
-            title: raw.mapConfig.title ?? `${raw.name ?? 'World'} Atlas`,
+            title: raw.mapConfig.title ?? `${worldName} Atlas`,
             mapImageUrl: raw.mapConfig.mapImageUrl,
             nodes: raw.mapConfig.nodes,
             edges: Array.isArray(raw.mapConfig.edges) ? raw.mapConfig.edges : [],
           }
         : isDemoId
           ? demo.mapConfig
-          : { title: `${raw.name ?? 'World'} Atlas`, nodes: [], edges: [] },
-    accessControl: raw.accessControl,
+          : { title: `${worldName} Atlas`, nodes: [], edges: [] },
+    lockedSnapshot,
     discordWebhookUrl: raw.discordWebhookUrl,
     updatedAt: raw.updatedAt ?? new Date().toISOString(),
   };

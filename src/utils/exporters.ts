@@ -1,6 +1,6 @@
 import type {
   HandoutTheme,
-  PlayerAccessControl,
+  LockedViewerSnapshot,
   Tag,
   TimelineEvent,
   WorldProject,
@@ -421,15 +421,16 @@ export function generateSanitizedJson(
 
 /**
  * Generates a full re-uploadable `.otto.json` timeline file for the filtered slice.
- * When `playerSafe` is true or `accessControl` is provided, strictly strips DM secrets,
- * DM-secret folders, DM-secret map nodes, and embeds DM-defined player access restrictions!
+ * When `playerSafe` is true or `lockedSnapshot` is provided, strips DM secrets,
+ * DM-secret folders, DM-secret map nodes, and embeds the website member/visitor
+ * permission snapshot directly into the file.
  */
 export function buildShareableWorldFile(
   world: WorldProject,
   events: TimelineEvent[],
   playerSafe: boolean,
   scopeTitle?: string,
-  accessControl?: PlayerAccessControl
+  lockedSnapshot?: LockedViewerSnapshot
 ): WorldProject {
   const secretFolderIds = new Set(
     world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
@@ -504,14 +505,21 @@ export function buildShareableWorldFile(
       nodes: safeNodes,
       edges: safeEdges,
     },
-    accessControl: accessControl ?? (playerSafe
-      ? {
-          lockedToPlayerMode: true,
-          accessLevel: 'read_only',
-          allowPlayerExports: true,
-          allowMapView: true,
-        }
-      : undefined),
+    lockedSnapshot:
+      lockedSnapshot ??
+      (playerSafe
+        ? {
+            actorType: 'public_link',
+            role: 'viewer',
+            permissions: {
+              canViewDmSecrets: false,
+              canRenamePermittedFolders: world.shareSettings.allowPublicFolderRename,
+              canContributeOwnedFolders: false,
+              canViewMap: world.shareSettings.allowMapView,
+              canExportHandouts: world.shareSettings.allowExports,
+            },
+          }
+        : undefined),
     updatedAt: new Date().toISOString(),
   };
 }

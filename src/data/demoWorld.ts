@@ -53,22 +53,57 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'player-alex',
         name: 'Alex',
+        handle: '@alex_paladin',
         color: '#f59e0b',
+        role: 'player',
         roleNote: 'Florentine Paladin',
+        permissions: {
+          canViewDmSecrets: false,
+          canRenamePermittedFolders: true,
+          canContributeOwnedFolders: true,
+          canViewMap: true,
+          canExportHandouts: true,
+        },
       },
       {
         id: 'player-maya',
         name: 'Maya',
+        handle: '@maya_ranger',
         color: '#14b8a6',
+        role: 'player',
         roleNote: 'Valenhorn Ranger',
+        permissions: {
+          canViewDmSecrets: false,
+          canRenamePermittedFolders: true,
+          canContributeOwnedFolders: false,
+          canViewMap: true,
+          canExportHandouts: true,
+        },
       },
       {
         id: 'player-sam',
         name: 'Sam',
+        handle: '@sam_vanguard',
         color: '#60a5fa',
+        role: 'player',
         roleNote: 'Rosenmark Defector',
+        permissions: {
+          canViewDmSecrets: false,
+          canRenamePermittedFolders: true,
+          canContributeOwnedFolders: false,
+          canViewMap: true,
+          canExportHandouts: false,
+        },
       },
     ],
+    shareSettings: {
+      enabled: true,
+      slug: 'the-shattered-marches',
+      allowMapView: true,
+      allowExports: true,
+      allowPublicFolderRename: false,
+      defaultInviteRole: 'player',
+    },
     // These ARE the sidebar folders (DM-named, with per-folder player owners & rename access)
     folders: [
       {
@@ -705,6 +740,17 @@ export function createBlankWorld(name = 'Untitled Realm'): WorldProject {
       ],
     },
     players: [],
+    shareSettings: {
+      enabled: false,
+      slug: name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'untitled-realm',
+      allowMapView: true,
+      allowExports: true,
+      allowPublicFolderRename: false,
+      defaultInviteRole: 'player',
+    },
     folders: createDefaultTagFolders(),
     mapConfig: {
       title: `${name} Atlas`,

@@ -24,9 +24,9 @@ import { getEffectiveSummary, getVisibleTags } from '../utils/filtering';
 import { processUploadedImage } from '../utils/images';
 import {
   canEditEvent,
-  canUnlockDmView,
+  canSwitchSession,
   getEditableFoldersForCurrentUser,
-  isDm,
+  isDmOrCoDm,
   type PermissionContext,
 } from '../utils/permissions';
 import { FolderIcon, TagPill } from './TagPill';
@@ -56,7 +56,7 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
   onSwitchToDmView,
   onClose,
 }) => {
-  const userIsDm = isDm(permissions);
+  const userIsDm = isDmOrCoDm(permissions) && !permissions.isPlayerView;
   const editableFolders = useMemo(
     () => getEditableFoldersForCurrentUser(world.folders, permissions),
     [world.folders, permissions]
@@ -294,23 +294,23 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
           </div>
 
           <div className="px-5 py-3.5 border-t border-[#222a3c] bg-[#0e121b] flex items-center justify-between">
-            {canUnlockDmView(permissions) ? (
+            {canSwitchSession(permissions) ? (
               <>
                 <span className="text-xs text-[#838fa6]">
-                  Editing is disabled in Player View.
+                  Viewing as {permissions.actorLabel} (read-only).
                 </span>
                 <button
                   type="button"
                   onClick={onSwitchToDmView}
                   className="px-3 py-1.5 rounded-lg bg-[#1d2536] hover:bg-[#273248] border border-[#344260] text-xs font-medium text-[#f3d48c] cursor-pointer"
                 >
-                  Switch to DM View
+                  Return to DM View
                 </button>
               </>
             ) : (
               <span className="text-xs text-[#7f8ba3] inline-flex items-center gap-1.5">
                 <Lock className="w-3.5 h-3.5 text-[#5eead4]" />
-                Read-only player chronicle — editing restricted by DM.
+                Read-only view — editing restricted by the DM.
               </span>
             )}
           </div>

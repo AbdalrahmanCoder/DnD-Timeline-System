@@ -1,30 +1,30 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  BookOpen,
   Compass,
   Eye,
   FolderSync,
   GitFork,
+  Globe,
   Lock,
   Map as MapIcon,
   Plus,
   ScrollText,
   Settings,
   Share2,
-  Shield,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import { createBlankWorld, createDemoWorld } from './data/demoWorld';
 import {
-  PLAYER_ACCESS_META,
+  CAMPAIGN_ROLE_META,
   type CampaignPlayer,
   type FilterMatchMode,
   type LoreFolder,
-  type PlayerAccessLevel,
+  type PublicShareSettings,
   type Tag,
   type TimelineEvent,
+  type ViewerSession,
   type ViewMode,
   type WorldMapConfig,
   type WorldProject,
@@ -39,11 +39,13 @@ import {
   canEditTag,
   canExportTimeline,
   canManageFoldersAndPlayers,
+  canManageShareAndAccess,
   canOpenWorldSettings,
   canRenameFolder,
-  canUnlockDmView,
+  canSwitchSession,
   getEditableFoldersForCurrentUser,
-  getEffectivePermissionContext,
+  readInitialSessionFromUrl,
+  resolvePermissionContext,
 } from './utils/permissions';
 import { loadWorldFromStorage, saveWorldToStorage } from './utils/storage';
 import { ChronicleView } from './components/ChronicleView';
@@ -53,6 +55,7 @@ import { ExportModal } from './components/ExportModal';
 import { FileTransferModal } from './components/FileTransferModal';
 import { FolderModal } from './components/FolderModal';
 import { MapNodeView } from './components/MapNodeView';
+import { ShareAccessModal } from './components/ShareAccessModal';
 import { StoryFocusBanner } from './components/StoryFocusBanner';
 import { SwimlanesView } from './components/SwimlanesView';
 import { TagModal } from './components/TagModal';
@@ -63,13 +66,8 @@ import { WorldSettingsModal } from './components/WorldSettingsModal';
 export default function App() {
   const [world, setWorld] = useState<WorldProject>(() => loadWorldFromStorage());
   const [viewMode, setViewMode] = useState<ViewMode>('chronicle');
-  const [isPlayerView, setIsPlayerView] = useState(false);
-
-  // Player simulation / identity state
-  const [simulatedAccessLevel, setSimulatedAccessLevel] =
-    useState<PlayerAccessLevel>('folder_rename');
-  const [activePlayerId, setActivePlayerId] = useState<string | null>(
-    () => loadWorldFromStorage().players[0]?.id ?? null
+  const [session, setSession] = useState<ViewerSession>(() =>
+    readInitialSessionFromUrl(loadWorldFromStorage())
   );
 
   // Filtering & Story Tracking State
@@ -97,6 +95,7 @@ export default function App() {
     folder: LoreFolder | null;
   }>({ open: false, folder: null });
 
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fileModalOpen, setFileModalOpen] = useState(false);
   const [exportState, setExportState] = useState<{
@@ -114,21 +113,16 @@ export default function App() {
     return () => clearTimeout(id);
   }, [toast]);
 
-  // Local-first auto-save
+  // Local-first auto-save (skip overwriting DM localStorage when viewing a locked URL preview tab)
   useEffect(() => {
+    if (session.isLockedSession && !world.lockedSnapshot) return;
     saveWorldToStorage(world);
-  }, [world]);
+  }, [world, session.isLockedSession]);
 
-  // Effective Permission Context
+  // Resolved Website Permission Context
   const permissions = useMemo(
-    () =>
-      getEffectivePermissionContext(
-        world,
-        isPlayerView,
-        simulatedAccessLevel,
-        activePlayerId
-      ),
-    [world, isPlayerView, simulatedAccessLevel, activePlayerId]
+    () => resolvePermissionContext(world, session),
+    [world, session]
   );
 
   useEffect(() => {
@@ -141,10 +135,6 @@ export default function App() {
   const folderMap = useMemo(
     () => new Map(world.folders.map((f) => [f.id, f])),
     [world.folders]
-  );
-  const playerMap = useMemo(
-    () => new Map(world.players.map((p) => [p.id, p])),
-    [world.players]
   );
 
   const visibleEvents = useMemo(
@@ -196,7 +186,7 @@ export default function App() {
         selectedTagIds: [exportState.overrideTagId],
         matchMode: 'AND',
         searchQuery: '',
-        isPlayerView: permissions.isLockedPlayerFile,
+        isPlayerView: permissions.isPlayerView,
         includeSubRegions: true,
         eraFilterId: 'all',
       });
@@ -222,7 +212,7 @@ export default function App() {
       selectedTagIds,
       matchMode,
       searchQuery,
-      isPlayerView: permissions.isLockedPlayerFile,
+      isPlayerView: permissions.isPlayerView,
       includeSubRegions: includeNestedTags,
       eraFilterId,
     });
@@ -235,7 +225,7 @@ export default function App() {
     searchQuery,
     includeNestedTags,
     eraFilterId,
-    permissions.isLockedPlayerFile,
+    permissions.isPlayerView,
     world,
     tagMap,
   ]);
@@ -352,6 +342,30 @@ export default function App() {
     notify(`Renamed folder to "${newName}"`);
   };
 
+  const handleUpdateMembers = (nextMembers: CampaignPlayer[]) => {
+    if (!canManageShareAndAccess(permissions)) return;
+    const validIds = new Set(nextMembers.map((m) => m.id));
+    setWorld((prev) => ({
+      ...prev,
+      players: nextMembers,
+      folders: prev.folders.map((f) =>
+        f.ownerPlayerId && !validIds.has(f.ownerPlayerId)
+          ? { ...f, ownerPlayerId: undefined }
+          : f
+      ),
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const handleUpdateShareSettings = (nextShare: PublicShareSettings) => {
+    if (!canManageShareAndAccess(permissions)) return;
+    setWorld((prev) => ({
+      ...prev,
+      shareSettings: nextShare,
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
   const handleAddPlayer = (player: CampaignPlayer) => {
     if (!canManageFoldersAndPlayers(permissions)) return;
     setWorld((prev) => ({
@@ -359,7 +373,7 @@ export default function App() {
       players: [...prev.players, player],
       updatedAt: new Date().toISOString(),
     }));
-    notify(`Added player "${player.name}"`);
+    notify(`Added member "${player.name}"`);
   };
 
   const handleDeletePlayer = (playerId: string) => {
@@ -372,8 +386,10 @@ export default function App() {
       ),
       updatedAt: new Date().toISOString(),
     }));
-    if (activePlayerId === playerId) setActivePlayerId(null);
-    notify('Removed player');
+    if (session.actorType === 'member' && session.memberId === playerId) {
+      setSession({ actorType: 'dm' });
+    }
+    notify('Removed member');
   };
 
   const handleUpdateMapConfig = (next: WorldMapConfig) => {
@@ -509,19 +525,37 @@ export default function App() {
   const userCanCreateEvent = canCreateEvent(world.folders, permissions);
   const userCanExport = canExportTimeline(permissions);
   const userCanOpenSettings = canOpenWorldSettings(permissions);
-  const lockedAssignedPlayer =
-    permissions.isLockedPlayerFile && world.accessControl?.assignedPlayerId
-      ? playerMap.get(world.accessControl.assignedPlayerId)
-      : undefined;
+  const userCanManageShare = canManageShareAndAccess(permissions);
+
+  // Encoded value for the top-bar "View As" website session dropdown
+  const sessionSelectValue =
+    session.actorType === 'dm'
+      ? 'dm'
+      : session.actorType === 'public_link'
+        ? 'public_link'
+        : `member:${session.memberId ?? ''}`;
+
+  const handleSessionSelectChange = (val: string) => {
+    if (val === 'dm') {
+      setSession({ actorType: 'dm' });
+    } else if (val === 'public_link') {
+      setSession({ actorType: 'public_link' });
+    } else if (val.startsWith('member:')) {
+      const id = val.slice('member:'.length);
+      setSession({ actorType: 'member', memberId: id });
+    }
+  };
+
+  const isPreviewBannerVisible = permissions.actorType !== 'dm';
 
   return (
     <div
       className={`h-screen w-screen flex flex-col overflow-hidden bg-[#0b0e14] text-[#e8e3d5] ${
-        permissions.isPlayerView ? 'ring-inset ring-2 ring-[#14b8a6]/45' : ''
+        isPreviewBannerVisible ? 'ring-inset ring-2 ring-[#14b8a6]/45' : ''
       }`}
     >
       {/* Top Studio Header */}
-      <header className="h-14 shrink-0 border-b border-[#212838] bg-[#10141d] px-4 flex items-center justify-between gap-3 z-30">
+      <header className="h-14 shrink-0 border-b border-[#212838] bg-[#10141d] px-4 flex items-center justify-between gap-2.5 z-30">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#d4a853] to-[#8c6522] flex items-center justify-center shadow-[0_0_16px_rgba(212,168,83,0.28)] shrink-0">
             <Compass className="w-4.5 h-4.5 text-[#120d05]" />
@@ -543,11 +577,17 @@ export default function App() {
               <span className="font-display text-base sm:text-lg text-[#f8f2e4] truncate group-hover:text-[#f0cc7a] transition-colors">
                 {world.name}
               </span>
-              <span className="hidden xl:inline-block text-[10px] font-mono-num uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#1b2232] text-[#8d99b0] border border-[#2a344a]">
-                Otto
-              </span>
+              {world.shareSettings.enabled && (
+                <span
+                  className="hidden xl:inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-[#0d9488]/18 text-[#5eead4] border border-[#14b8a6]/35"
+                  title="Public Read-Only Link enabled"
+                >
+                  <Globe className="w-2.5 h-2.5" />
+                  Public
+                </span>
+              )}
             </div>
-            <p className="hidden xl:block text-[11px] text-[#7c88a0] truncate max-w-[240px]">
+            <p className="hidden xl:block text-[11px] text-[#7c88a0] truncate max-w-[220px]">
               {world.subtitle}
             </p>
           </button>
@@ -586,46 +626,47 @@ export default function App() {
             ))}
         </nav>
 
-        {/* Right Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {canUnlockDmView(permissions) ? (
-            <div
-              className="inline-flex rounded-lg bg-[#0b0f17] p-0.5 border border-[#232c40]"
-              title="Preview what your players see (hides DM Secrets & enforces player restrictions)"
-            >
-              <button
-                type="button"
-                onClick={() => setIsPlayerView(false)}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                  !permissions.isPlayerView
-                    ? 'bg-[#d4a853]/22 text-[#f8e6bd]'
-                    : 'text-[#8490a8] hover:text-[#dce2ee]'
-                }`}
+        {/* Right Controls: Website Session Switcher, Share & Access, Save/Load, Export, New Event */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {canSwitchSession(permissions) ? (
+            <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b0f17] px-2 py-1 border border-[#232c40]">
+              <Eye className="w-3.5 h-3.5 text-[#d4a853] shrink-0 hidden md:block" />
+              <select
+                value={sessionSelectValue}
+                onChange={(e) => handleSessionSelectChange(e.target.value)}
+                className="bg-transparent text-xs font-medium text-[#ece6d8] focus:outline-none cursor-pointer max-w-[140px]"
+                title="Preview the website as DM, a signed-in Campaign Member, or a Public Link Visitor"
               >
-                <Shield className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">DM</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsPlayerView(true)}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                  permissions.isPlayerView
-                    ? 'bg-[#0d9488]/28 text-[#99f6e4]'
-                    : 'text-[#8490a8] hover:text-[#dce2ee]'
-                }`}
-              >
-                <Eye className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">Player</span>
-              </button>
+                <option value="dm" className="bg-[#121722]">
+                  View: DM (Owner)
+                </option>
+                <option value="public_link" className="bg-[#121722]">
+                  View: Public Visitor
+                </option>
+                {world.players.map((p) => (
+                  <option key={p.id} value={`member:${p.id}`} className="bg-[#121722]">
+                    As: {p.name} ({CAMPAIGN_ROLE_META[p.role].shortLabel})
+                  </option>
+                ))}
+              </select>
             </div>
           ) : (
-            <span
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0d9488]/20 border border-[#14b8a6]/50 text-[11px] font-semibold text-[#99f6e4]"
-              title={PLAYER_ACCESS_META[permissions.accessLevel].description}
-            >
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0d9488]/20 border border-[#14b8a6]/50 text-[11px] font-semibold text-[#99f6e4]">
               <Lock className="w-3 h-3 text-[#2dd4bf]" />
-              {PLAYER_ACCESS_META[permissions.accessLevel].shortLabel}
+              {permissions.actorLabel}
             </span>
+          )}
+
+          {userCanManageShare && (
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              title="Manage campaign members, player roles, folder owners & public share link"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#152424] hover:bg-[#1b3030] border border-[#14b8a6]/45 text-xs font-medium text-[#99f6e4] transition-colors cursor-pointer"
+            >
+              <Users className="w-3.5 h-3.5 text-[#2dd4bf]" />
+              <span className="hidden lg:inline">Share &amp; Access</span>
+            </button>
           )}
 
           <button
@@ -635,7 +676,7 @@ export default function App() {
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#161e2e] hover:bg-[#1f2940] border border-[#2d3a55] text-xs font-medium text-[#dce3f0] transition-colors cursor-pointer"
           >
             <FolderSync className="w-3.5 h-3.5 text-[#60a5fa]" />
-            <span className="hidden md:inline">Save / Load</span>
+            <span className="hidden xl:inline">Save / Load</span>
           </button>
 
           {userCanExport && (
@@ -645,7 +686,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1a2234] hover:bg-[#232e46] border border-[#314060] text-xs font-medium text-[#e8e3d5] transition-colors cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5 text-[#d4a853]" />
-              <span className="hidden sm:inline">Export</span>
+              <span className="hidden md:inline">Export</span>
             </button>
           )}
 
@@ -673,69 +714,58 @@ export default function App() {
         </div>
       </header>
 
-      {/* Player View / Restricted Mode Banner */}
-      {permissions.isPlayerView && (
+      {/* Website Session / Member Preview Banner */}
+      {isPreviewBannerVisible && (
         <div className="bg-[#0d9488]/18 border-b border-[#14b8a6]/35 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#99f6e4] shrink-0">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5">
-              {permissions.isLockedPlayerFile ? (
+              {permissions.isLockedSession ? (
                 <Lock className="w-3.5 h-3.5 text-[#2dd4bf]" />
               ) : (
-                <BookOpen className="w-3.5 h-3.5 text-[#2dd4bf]" />
+                <UserCheck className="w-3.5 h-3.5 text-[#2dd4bf]" />
               )}
               <strong>
-                {permissions.isLockedPlayerFile ? 'Player Restricted File:' : 'Player Preview:'}
+                {permissions.isLockedSession ? 'Signed-In / Shared View:' : 'Website Preview:'}
               </strong>{' '}
-              {PLAYER_ACCESS_META[permissions.accessLevel].label}
+              {permissions.actorLabel}
+              {permissions.effectiveRole !== 'dm' && (
+                <span className="px-1.5 py-0.5 rounded bg-[#0a2929] border border-[#14b8a6]/40 text-[10px] font-semibold">
+                  {CAMPAIGN_ROLE_META[permissions.effectiveRole].shortLabel}
+                </span>
+              )}
             </span>
 
-            <div className="inline-flex items-center gap-1.5">
-              <UserCheck className="w-3.5 h-3.5 text-[#5eead4]" />
-              {lockedAssignedPlayer ? (
-                <span className="font-semibold text-[#e6fffb]">
-                  Player: {lockedAssignedPlayer.name}
-                </span>
-              ) : (
-                <select
-                  value={permissions.activePlayerId ?? ''}
-                  onChange={(e) => setActivePlayerId(e.target.value || null)}
-                  className="bg-[#0a1c1c] border border-[#14b8a6]/45 rounded px-2 py-0.5 text-[11px] text-[#e6fffb] cursor-pointer"
-                  title="Choose which player identity to act as (affects folder ownership permissions)"
-                >
-                  <option value="">Guest Player</option>
-                  {world.players.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      Acting as: {p.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            {!permissions.isLockedPlayerFile && (
-              <select
-                value={simulatedAccessLevel}
-                onChange={(e) =>
-                  setSimulatedAccessLevel(e.target.value as PlayerAccessLevel)
-                }
-                className="bg-[#0a1c1c] border border-[#14b8a6]/45 rounded px-2 py-0.5 text-[11px] text-[#e6fffb] cursor-pointer"
-                title="Test different export access levels before sending to players"
-              >
-                <option value="read_only">Simulate: Read-Only</option>
-                <option value="folder_rename">Simulate: Permitted Folder Naming</option>
-                <option value="folder_contribute">Simulate: Owned Folder Contributor</option>
-              </select>
-            )}
+            <span className="text-[11px] text-[#7ec4bc]">
+              {permissions.isPlayerView ? 'DM Secrets hidden' : 'Sees DM Secrets'}
+              {' · '}
+              {permissions.memberPermissions.canContributeOwnedFolders
+                ? 'Can edit owned folders'
+                : permissions.memberPermissions.canRenamePermittedFolders
+                  ? 'Can rename unlocked folders'
+                  : 'Strictly Read-Only'}
+            </span>
           </div>
 
-          {canUnlockDmView(permissions) && (
-            <button
-              type="button"
-              onClick={() => setIsPlayerView(false)}
-              className="underline hover:text-white cursor-pointer font-medium"
-            >
-              Return to DM View
-            </button>
+          {canSwitchSession(permissions) && (
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSession({ actorType: 'dm' });
+                  setShareModalOpen(true);
+                }}
+                className="text-[#f3d48c] hover:underline cursor-pointer"
+              >
+                Edit Access Rules
+              </button>
+              <button
+                type="button"
+                onClick={() => setSession({ actorType: 'dm' })}
+                className="underline hover:text-white cursor-pointer font-medium"
+              >
+                Return to DM View
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -919,6 +949,19 @@ export default function App() {
         </main>
       </div>
 
+      {/* Share & Campaign Access Modal (DM Only) */}
+      {shareModalOpen && userCanManageShare && (
+        <ShareAccessModal
+          world={world}
+          onUpdateMembers={handleUpdateMembers}
+          onUpdateShareSettings={handleUpdateShareSettings}
+          onUpdateFolder={handleSaveFolder}
+          onPreviewAs={(nextSession) => setSession(nextSession)}
+          onNotify={notify}
+          onClose={() => setShareModalOpen(false)}
+        />
+      )}
+
       {/* Event Inspector / Editor Slide-Over Drawer */}
       {eventDrawerState.open && (
         <EventDrawer
@@ -930,12 +973,12 @@ export default function App() {
           onDelete={handleDeleteEvent}
           onDuplicate={handleDuplicateEvent}
           onQuickCreateTag={handleQuickCreateTag}
-          onSwitchToDmView={() => setIsPlayerView(false)}
+          onSwitchToDmView={() => setSession({ actorType: 'dm' })}
           onClose={() => setEventDrawerState({ open: false, event: null })}
         />
       )}
 
-      {/* Folder & Player Ownership Modal (DM Only) */}
+      {/* Folder & Player Ownership Modal (DM / Co-DM) */}
       {folderModalState.open && canManageFoldersAndPlayers(permissions) && (
         <FolderModal
           existingFolder={folderModalState.folder}
@@ -975,10 +1018,8 @@ export default function App() {
             setFocusedTagId(null);
             setEraFilterId('all');
             setSearchQuery('');
-            if (incoming.accessControl?.assignedPlayerId) {
-              setActivePlayerId(incoming.accessControl.assignedPlayerId);
-            } else {
-              setActivePlayerId(incoming.players[0]?.id ?? null);
+            if (!incoming.lockedSnapshot) {
+              setSession({ actorType: 'dm' });
             }
             notify(`Loaded timeline "${incoming.name}"`);
           }}
@@ -1000,13 +1041,12 @@ export default function App() {
             notify('World & calendar settings saved');
           }}
           onResetDemo={() => {
-            const demo = createDemoWorld();
-            setWorld(demo);
+            setWorld(createDemoWorld());
             setSelectedTagIds([]);
             setFocusedTagId(null);
             setEraFilterId('all');
             setSearchQuery('');
-            setActivePlayerId(demo.players[0]?.id ?? null);
+            setSession({ actorType: 'dm' });
             notify('Restored demo world "The Shattered Marches"');
           }}
           onCreateBlankWorld={() => {
@@ -1015,7 +1055,7 @@ export default function App() {
             setFocusedTagId(null);
             setEraFilterId('all');
             setSearchQuery('');
-            setActivePlayerId(null);
+            setSession({ actorType: 'dm' });
             notify('Created a fresh blank world');
           }}
           onClose={() => setSettingsOpen(false)}
@@ -1028,7 +1068,7 @@ export default function App() {
           world={world}
           events={exportScope.events}
           scopeTitle={exportScope.title}
-          isLockedPlayerMode={permissions.isLockedPlayerFile}
+          isLockedPlayerMode={permissions.isPlayerView}
           onSaveWebhookUrl={(url) =>
             setWorld((prev) => ({
               ...prev,

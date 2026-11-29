@@ -18,9 +18,9 @@ import {
   X,
 } from 'lucide-react';
 import {
-  PLAYER_ACCESS_META,
+  CAMPAIGN_ROLE_META,
   type HandoutTheme,
-  type PlayerAccessLevel,
+  type LockedViewerSnapshot,
   type TimelineEvent,
   type WorldProject,
 } from '../types';
@@ -145,12 +145,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     message?: string;
   }>({ type: 'idle' });
 
-  // DM-chosen Player Access Level for exported `.otto.json` files
-  const [exportAccessLevel, setExportAccessLevel] =
-    useState<PlayerAccessLevel>('read_only');
-  const [assignedPlayerId, setAssignedPlayerId] = useState<string>('');
-  const [allowPlayerExports, setAllowPlayerExports] = useState(true);
-  const [allowMapView, setAllowMapView] = useState(true);
+  // Website perspective for exported `.otto.json` snapshot ('public_link' or a CampaignMember id)
+  const [snapshotTarget, setSnapshotTarget] = useState<string>('public_link');
 
   const handoutRef = useRef<HTMLDivElement>(null);
 
@@ -275,35 +271,61 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     onNotify('Downloaded standalone interactive HTML chronicle!');
   };
 
+  const buildSelectedSnapshot = (): LockedViewerSnapshot => {
+    if (isLockedPlayerMode && world.lockedSnapshot) {
+      return world.lockedSnapshot;
+    }
+    const targetMember =
+      snapshotTarget !== 'public_link'
+        ? world.players.find((p) => p.id === snapshotTarget)
+        : undefined;
+    if (targetMember) {
+      return {
+        actorType: 'member',
+        memberId: targetMember.id,
+        memberName: targetMember.name,
+        role: targetMember.role,
+        permissions: {
+          ...targetMember.permissions,
+          canViewDmSecrets: false,
+        },
+      };
+    }
+    return {
+      actorType: 'public_link',
+      role: 'viewer',
+      permissions: {
+        canViewDmSecrets: false,
+        canRenamePermittedFolders: world.shareSettings.allowPublicFolderRename,
+        canContributeOwnedFolders: false,
+        canViewMap: world.shareSettings.allowMapView,
+        canExportHandouts: world.shareSettings.allowExports,
+      },
+    };
+  };
+
   const handleDownloadOttoFile = () => {
     const effectiveSafe = isLockedPlayerMode ? true : playerSafe;
+    const snap = effectiveSafe ? buildSelectedSnapshot() : undefined;
     const fileObj = buildShareableWorldFile(
       world,
       events,
       effectiveSafe,
       scopeTitle,
-      effectiveSafe
-        ? {
-            lockedToPlayerMode: true,
-            accessLevel: isLockedPlayerMode
-              ? world.accessControl?.accessLevel ?? 'read_only'
-              : exportAccessLevel,
-            assignedPlayerId: isLockedPlayerMode
-              ? world.accessControl?.assignedPlayerId
-              : assignedPlayerId || undefined,
-            allowPlayerExports,
-            allowMapView,
-          }
-        : undefined
+      snap
     );
     const suffix = scopeTitle ? `-${slugifyFilename(scopeTitle)}` : '';
-    const modeSuffix = effectiveSafe ? `-${exportAccessLevel}` : '-dm';
+    const whoSuffix = effectiveSafe
+      ? snap?.memberName
+        ? `-${slugifyFilename(snap.memberName)}`
+        : '-public-viewer'
+      : '-dm';
     downloadTextFile(
-      `${slugifyFilename(world.name)}${suffix}${modeSuffix}.otto.json`,
+      `${slugifyFilename(world.name)}${suffix}${whoSuffix}.otto.json`,
       JSON.stringify(fileObj, null, 2),
       'application/json'
     );
-    onNotify('Downloaded re-uploadable .otto.json timeline file!');
+    onNotify('Downloaded .otto.json timeline file!');
   };
 
   const eraGroups = useMemo(() => {
@@ -982,97 +1004,54 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
           )}
 
-          {/* TAB 5: RE-UPLOADABLE TIMELINE FILE (.otto.json) WITH DM ACCESS LEVEL */}
+          {/* TAB 5: RE-UPLOADABLE TIMELINE FILE (.otto.json) SYNCED WITH WEBSITE ACCESS */}
           {activeTab === 'file' && (
             <div className="max-w-2xl mx-auto py-2">
               <div className="rounded-xl border border-[#252e42] bg-[#0e121b] p-5 space-y-4">
                 <div>
                   <h3 className="font-display text-lg text-[#f7f2e7] mb-1">
-                    Export Otto Timeline File (.otto.json) &amp; Player Access Level
+                    Export Portable Otto Timeline File (.otto.json)
                   </h3>
                   <p className="text-xs text-[#9ea8bc] leading-relaxed">
-                    Downloads this timeline scope ({sanitizedEvents.length} events, custom calendar, nested tags, images, folders, and interactive node map) as a `.otto.json` file players can upload into Otto.
+                    Downloads this timeline scope ({sanitizedEvents.length} events, custom calendar, folders, images, and interactive node map) with website member or public visitor restrictions baked in.
                   </p>
                 </div>
 
                 {playerSafe && !isLockedPlayerMode ? (
                   <div className="rounded-xl border border-[#14b8a6]/35 bg-[#0a1919] p-4 space-y-3">
                     <div className="text-xs font-semibold text-[#99f6e4]">
-                      DM-Controlled Player Restrictions for This Export
+                      Apply Website Member / Public Link Permissions to This File
                     </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      {(
-                        ['read_only', 'folder_rename', 'folder_contribute'] as PlayerAccessLevel[]
-                      ).map((lvl) => (
-                        <button
-                          key={lvl}
-                          type="button"
-                          onClick={() => setExportAccessLevel(lvl)}
-                          className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
-                            exportAccessLevel === lvl
-                              ? 'bg-[#0d9488]/25 border-[#2dd4bf] text-[#ccfbf1]'
-                              : 'bg-[#0e151a] border-[#213338] text-[#8ab4b0] hover:border-[#2dd4bf]/50'
-                          }`}
-                        >
-                          <div className="text-xs font-semibold">
-                            {PLAYER_ACCESS_META[lvl].shortLabel}
-                          </div>
-                          <div className="text-[10px] opacity-80 mt-1 leading-snug">
-                            {PLAYER_ACCESS_META[lvl].description}
-                          </div>
-                        </button>
+                    <select
+                      value={snapshotTarget}
+                      onChange={(e) => setSnapshotTarget(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg bg-[#0e151a] border border-[#233a3d] text-xs text-[#e6fffb]"
+                    >
+                      <option value="public_link">
+                        Public Link Visitor (Read-Only · Uses Public Link Settings)
+                      </option>
+                      {world.players.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({CAMPAIGN_ROLE_META[p.role].shortLabel}
+                          {p.permissions.canContributeOwnedFolders
+                            ? ' · Can Edit Owned Folders'
+                            : p.permissions.canRenamePermittedFolders
+                              ? ' · Can Rename Permitted Folders'
+                              : ' · Read-Only'}
+                          )
+                        </option>
                       ))}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                      <div>
-                        <label className="block text-[10px] uppercase tracking-wider text-[#7ec4bc] mb-1">
-                          Lock Export to Specific Player
-                        </label>
-                        <select
-                          value={assignedPlayerId}
-                          onChange={(e) => setAssignedPlayerId(e.target.value)}
-                          className="w-full px-2.5 py-1.5 rounded-md bg-[#0e151a] border border-[#233a3d] text-xs text-[#e6fffb]"
-                        >
-                          <option value="">Any Player (Player selects identity)</option>
-                          {world.players.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                              {p.roleNote ? ` — ${p.roleNote}` : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="space-y-1.5 text-xs text-[#99f6e4] pt-2">
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={allowMapView}
-                            onChange={(e) => setAllowMapView(e.target.checked)}
-                            className="accent-[#14b8a6]"
-                          />
-                          Allow Interactive Node Map
-                        </label>
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={allowPlayerExports}
-                            onChange={(e) => setAllowPlayerExports(e.target.checked)}
-                            className="accent-[#14b8a6]"
-                          />
-                          Allow Player Handout Exports
-                        </label>
-                      </div>
-                    </div>
+                    </select>
+                    <p className="text-[11px] text-[#7ec4bc]">
+                      Member roles, folder ownership, and public visitor settings are configured in <strong>Share &amp; Access</strong> in the top bar.
+                    </p>
                   </div>
                 ) : (
                   <div className="rounded-lg bg-[#141a27] border border-[#27324a] px-3.5 py-2.5 text-xs text-[#b8c1d4]">
                     Mode:{' '}
                     <strong className={playerSafe ? 'text-[#5eead4]' : 'text-[#d8b4fe]'}>
                       {playerSafe
-                        ? 'Player-Safe (DM secrets stripped)'
+                        ? 'Player-Safe Snapshot (DM secrets stripped)'
                         : 'Full DM Archive (unlocked backup including secrets)'}
                     </strong>
                   </div>

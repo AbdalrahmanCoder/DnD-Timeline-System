@@ -27,11 +27,46 @@ export interface Tag {
   imageUrl?: string;
 }
 
+/** Website membership roles inside a campaign world */
+export type CampaignRole = 'co_dm' | 'player' | 'viewer';
+
+export interface MemberPermissions {
+  /** Can view DM-only secrets, hidden folders, and secret map nodes (typically Co-DM only) */
+  canViewDmSecrets: boolean;
+  /** Can rename folders they own or folders set to "All Players" */
+  canRenamePermittedFolders: boolean;
+  /** Can create/edit tags & public events inside folders assigned to them as owner */
+  canContributeOwnedFolders: boolean;
+  /** Can open and explore the interactive Node Map */
+  canViewMap: boolean;
+  /** Can export text/PNG/HTML handouts */
+  canExportHandouts: boolean;
+}
+
 export interface CampaignPlayer {
   id: string;
   name: string;
+  /** Optional username, Discord handle, or email for future website auth/invites */
+  handle?: string;
   color: string;
+  role: CampaignRole;
   roleNote?: string;
+  permissions: MemberPermissions;
+}
+
+export interface PublicShareSettings {
+  /** Whether anyone with the world URL can view the public chronicle */
+  enabled: boolean;
+  /** URL-friendly world slug for the upcoming website (e.g., "the-shattered-marches") */
+  slug: string;
+  /** Whether public link visitors can explore the interactive Node Map */
+  allowMapView: boolean;
+  /** Whether public link visitors can export handouts (Plain Text, Discord, PNG) */
+  allowExports: boolean;
+  /** Whether public link visitors can rename "All Players" unlocked folders (default false) */
+  allowPublicFolderRename: boolean;
+  /** Optional default role when sending a campaign invite link */
+  defaultInviteRole: CampaignRole;
 }
 
 export type FolderRenameAccess = 'dm_only' | 'owner_only' | 'all_players';
@@ -43,31 +78,37 @@ export interface LoreFolder {
   icon: FolderIconKind;
   semanticKind: TagCategory;
   description?: string;
-  /** Player assigned as the owner of this folder (managed by DM) */
+  /** Campaign member assigned as the owner of this folder (managed by DM) */
   ownerPlayerId?: string;
-  /** Who is allowed to rename this folder when in Player View / exported player files */
+  /** Who is allowed to rename this folder on the website */
   renameAccess: FolderRenameAccess;
-  /** Whether players can see this folder (and its tags) or if it is DM-secret */
+  /** Whether players/visitors can see this folder (and its tags) or if it is DM-secret */
   visibility: 'public' | 'dm_secret';
   isSystemMajor?: boolean;
 }
 
-export type PlayerAccessLevel =
-  | 'read_only'
-  | 'folder_rename'
-  | 'folder_contribute';
+/**
+ * Snapshot restriction metadata embedded into exported `.otto.json` files
+ * or locked share preview links so they mirror website member/visitor restrictions.
+ */
+export interface LockedViewerSnapshot {
+  actorType: 'member' | 'public_link';
+  memberId?: string;
+  memberName?: string;
+  role: CampaignRole;
+  permissions: MemberPermissions;
+}
 
-export interface PlayerAccessControl {
-  /** When true (set on exported player files), locks the app in Player Mode so players cannot unlock DM tools */
-  lockedToPlayerMode: boolean;
-  /** Granular editing permissions chosen by the DM on export */
-  accessLevel: PlayerAccessLevel;
-  /** Optional specific player identity locked into the exported file */
-  assignedPlayerId?: string;
-  /** Whether players may export text/PNGs from their restricted view */
-  allowPlayerExports: boolean;
-  /** Whether players may view the interactive node map */
-  allowMapView: boolean;
+/**
+ * Current viewer session inside the web app.
+ * In the local prototype the DM can switch sessions freely to preview any member or public link;
+ * once connected to website auth, this is populated directly from the signed-in user session.
+ */
+export interface ViewerSession {
+  actorType: 'dm' | 'member' | 'public_link';
+  memberId?: string;
+  /** True when opened from a locked share URL (?share=...) or locked exported snapshot */
+  isLockedSession?: boolean;
 }
 
 export type MapNodePresetIcon =
@@ -84,22 +125,16 @@ export interface MapNode {
   id: string;
   name: string;
   subtitle?: string;
-  /** Horizontal map coordinate as percentage (0..100) */
   x: number;
-  /** Vertical map coordinate as percentage (0..100) */
   y: number;
   color: string;
   presetIcon: MapNodePresetIcon;
-  /** Optional custom uploaded icon image for this map node */
   iconImageUrl?: string;
-  /** Optional banner illustration shown in the node details panel */
   imageUrl?: string;
   description: string;
   dmNotes?: string;
   visibility: 'public' | 'dm_secret';
-  /** Associated region/kingdom/faction tags */
   tagIds: string[];
-  /** Associated timeline event IDs occurring at this location */
   linkedEventIds: string[];
 }
 
@@ -114,7 +149,6 @@ export interface MapEdge {
 
 export interface WorldMapConfig {
   title: string;
-  /** Uploaded world map background image (Data URL or URL); falls back to built-in cartographic SVG */
   mapImageUrl?: string;
   nodes: MapNode[];
   edges: MapEdge[];
@@ -138,8 +172,8 @@ export interface CustomCalendar {
 export interface WorldDate {
   eraId: string;
   year: number;
-  month?: number; // 1-indexed
-  day?: number; // 1-indexed
+  month?: number;
+  day?: number;
   isApproximate?: boolean;
 }
 
@@ -158,7 +192,6 @@ export interface TimelineEvent {
   tagIds: string[];
   parentEventId?: string;
   locationNote?: string;
-  /** Optional uploaded event illustration or scene image */
   imageUrl?: string;
   imageCaption?: string;
 }
@@ -170,10 +203,15 @@ export interface WorldProject {
   calendar: CustomCalendar;
   tags: Tag[];
   events: TimelineEvent[];
+  /** Website campaign members (Co-DMs, Players, Viewers) and their per-user permissions */
   players: CampaignPlayer[];
+  /** Unified tag folders with DM-assigned player owners and rename policies */
   folders: LoreFolder[];
+  /** Website public link & invite sharing policy */
+  shareSettings: PublicShareSettings;
   mapConfig: WorldMapConfig;
-  accessControl?: PlayerAccessControl;
+  /** Present only when this project was exported as a locked player/visitor snapshot */
+  lockedSnapshot?: LockedViewerSnapshot;
   discordWebhookUrl?: string;
   updatedAt: string;
 }
@@ -181,6 +219,57 @@ export interface WorldProject {
 export type ViewMode = 'chronicle' | 'swimlanes' | 'dossier' | 'map';
 export type FilterMatchMode = 'AND' | 'OR';
 export type HandoutTheme = 'obsidian' | 'parchment' | 'starlight';
+
+export const DEFAULT_ROLE_PERMISSIONS: Record<CampaignRole, MemberPermissions> = {
+  co_dm: {
+    canViewDmSecrets: true,
+    canRenamePermittedFolders: true,
+    canContributeOwnedFolders: true,
+    canViewMap: true,
+    canExportHandouts: true,
+  },
+  player: {
+    canViewDmSecrets: false,
+    canRenamePermittedFolders: true,
+    canContributeOwnedFolders: false,
+    canViewMap: true,
+    canExportHandouts: true,
+  },
+  viewer: {
+    canViewDmSecrets: false,
+    canRenamePermittedFolders: false,
+    canContributeOwnedFolders: false,
+    canViewMap: true,
+    canExportHandouts: false,
+  },
+};
+
+export const CAMPAIGN_ROLE_META: Record<
+  CampaignRole,
+  { label: string; shortLabel: string; color: string; description: string }
+> = {
+  co_dm: {
+    label: 'Co-DM / World Editor',
+    shortLabel: 'Co-DM',
+    color: '#d4a853',
+    description:
+      'Can edit events, tags, folders, and the node map, and optionally view DM secrets.',
+  },
+  player: {
+    label: 'Campaign Player',
+    shortLabel: 'Player',
+    color: '#2dd4bf',
+    description:
+      'Read-only on world canon; can rename or contribute strictly inside folders assigned to them by the DM.',
+  },
+  viewer: {
+    label: 'Read-Only Viewer',
+    shortLabel: 'Viewer',
+    color: '#94a3b8',
+    description:
+      'Strictly read-only access to public lore and timeline filters; cannot rename or edit anything.',
+  },
+};
 
 export const DEFAULT_FOLDER_IDS: Record<TagCategory, string> = {
   major: 'folder-major',
@@ -246,30 +335,6 @@ export function createDefaultTagFolders(): LoreFolder[] {
   ];
 }
 
-export const PLAYER_ACCESS_META: Record<
-  PlayerAccessLevel,
-  { label: string; shortLabel: string; description: string }
-> = {
-  read_only: {
-    label: 'Read-Only (Strict Lock)',
-    shortLabel: 'Read-Only',
-    description:
-      'Players can browse, filter, and explore the node map, but cannot rename folders or edit anything.',
-  },
-  folder_rename: {
-    label: 'Read-Only + Permitted Folder Naming',
-    shortLabel: 'Folder Naming',
-    description:
-      'Players cannot edit lore or tags, but can rename folders the DM unlocked for them (or folders they own).',
-  },
-  folder_contribute: {
-    label: 'Owned Folder Contributor',
-    shortLabel: 'Folder Owner Edit',
-    description:
-      'Players can rename permitted folders AND create/edit tags inside folders assigned to them as owner.',
-  },
-};
-
 export const TAG_CATEGORY_META: Record<
   TagCategory,
   { label: string; plural: string; defaultColor: string; hint: string }
@@ -307,16 +372,16 @@ export const TAG_CATEGORY_META: Record<
 };
 
 export const PRESET_TAG_COLORS = [
-  '#d4a853', // Antique Gold
-  '#dc2626', // Crimson
-  '#d97706', // Ochre
-  '#0d9488', // Deep Teal
-  '#60a5fa', // Steel Blue
-  '#f472b6', // Rose
-  '#a78bfa', // Amethyst
-  '#34d399', // Emerald
-  '#fb923c', // Ember
-  '#94a3b8', // Slate Silver
-  '#e879f9', // Arcane Magenta
-  '#38bdf8', // Sky
+  '#d4a853',
+  '#dc2626',
+  '#d97706',
+  '#0d9488',
+  '#60a5fa',
+  '#f472b6',
+  '#a78bfa',
+  '#34d399',
+  '#fb923c',
+  '#94a3b8',
+  '#e879f9',
+  '#38bdf8',
 ];
