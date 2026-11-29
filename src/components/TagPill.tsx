@@ -1,6 +1,17 @@
 import React from 'react';
-import { Crown, MapPin, Shield, Sparkles, User } from 'lucide-react';
-import type { Tag, TagCategory } from '../types';
+import {
+  BookOpen,
+  Compass,
+  Crown,
+  Flame,
+  Folder,
+  MapPin,
+  Shield,
+  Skull,
+  Sparkles,
+  User,
+} from 'lucide-react';
+import type { FolderIconKind, Tag, TagCategory } from '../types';
 
 export function CategoryIcon({
   category,
@@ -22,6 +33,40 @@ export function CategoryIcon({
       return <Shield className={className} style={style} />;
     case 'theme':
       return <Sparkles className={className} style={style} />;
+  }
+}
+
+export function FolderIcon({
+  icon,
+  className = 'w-3.5 h-3.5',
+  style,
+}: {
+  icon: FolderIconKind;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  switch (icon) {
+    case 'crown':
+      return <Crown className={className} style={style} />;
+    case 'user':
+      return <User className={className} style={style} />;
+    case 'map_pin':
+      return <MapPin className={className} style={style} />;
+    case 'shield':
+      return <Shield className={className} style={style} />;
+    case 'sparkles':
+      return <Sparkles className={className} style={style} />;
+    case 'book':
+      return <BookOpen className={className} style={style} />;
+    case 'compass':
+      return <Compass className={className} style={style} />;
+    case 'flame':
+      return <Flame className={className} style={style} />;
+    case 'skull':
+      return <Skull className={className} style={style} />;
+    case 'folder':
+    default:
+      return <Folder className={className} style={style} />;
   }
 }
 

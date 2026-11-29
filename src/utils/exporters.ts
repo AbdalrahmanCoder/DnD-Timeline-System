@@ -52,21 +52,20 @@ export function prepareExportEvents(
   events: TimelineEvent[],
   playerSafe: boolean
 ): SanitizedExportEvent[] {
-  const tagMap = new Map(world.tags.map((t) => [t.id, t]));
+  const secretFolderIds = new Set(
+    world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
+  );
+  const allowedTags = playerSafe
+    ? world.tags.filter((t) => !secretFolderIds.has(t.folderId))
+    : world.tags;
+  const tagMap = new Map(allowedTags.map((t) => [t.id, t]));
   const eventMap = new Map(world.events.map((e) => [e.id, e]));
   const majorTagIds = new Set(
     world.tags.filter((t) => t.category === 'major' || t.isSystemMajor).map((t) => t.id)
   );
-  const secretFolderIds = new Set(
-    world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
-  );
 
   const sorted = sortEventsChronologically(
-    events.filter(
-      (e) =>
-        !(playerSafe && e.visibility === 'dm_secret') &&
-        !(playerSafe && e.folderId && secretFolderIds.has(e.folderId))
-    ),
+    events.filter((e) => !(playerSafe && e.visibility === 'dm_secret')),
     world.calendar
   );
 
@@ -435,18 +434,25 @@ export function buildShareableWorldFile(
   const secretFolderIds = new Set(
     world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
   );
+  const safeFolders = playerSafe
+    ? world.folders.filter((f) => f.visibility !== 'dm_secret')
+    : world.folders;
+  const allowedTags = playerSafe
+    ? world.tags.filter((t) => !secretFolderIds.has(t.folderId))
+    : world.tags;
+  const allowedTagIds = new Set(allowedTags.map((t) => t.id));
 
   const safeEvents = events
-    .filter(
-      (ev) =>
-        !(playerSafe && ev.visibility === 'dm_secret') &&
-        !(playerSafe && ev.folderId && secretFolderIds.has(ev.folderId))
-    )
+    .filter((ev) => !(playerSafe && ev.visibility === 'dm_secret'))
     .map((ev) => {
+      const cleanTags = playerSafe
+        ? ev.tagIds.filter((id) => allowedTagIds.has(id))
+        : ev.tagIds;
       if (!playerSafe) return ev;
       const { text } = getEffectiveSummary(ev, true);
       return {
         ...ev,
+        tagIds: cleanTags,
         summary: text,
         mythSummary: undefined,
         dmNotes: undefined,
@@ -460,25 +466,21 @@ export function buildShareableWorldFile(
   for (const ev of safeEvents) {
     for (const id of ev.tagIds) usedTagIds.add(id);
   }
-  // Include ancestors of used tags so nested tag hierarchy stays intact
-  const tagById = new Map(world.tags.map((t) => [t.id, t]));
+  const tagById = new Map(allowedTags.map((t) => [t.id, t]));
   for (const id of Array.from(usedTagIds)) {
     let p = tagById.get(id)?.parentTagId;
-    while (p && !usedTagIds.has(p)) {
+    while (p && !usedTagIds.has(p) && tagById.has(p)) {
       usedTagIds.add(p);
       p = tagById.get(p)?.parentTagId;
     }
   }
-
-  const safeFolders = playerSafe
-    ? world.folders.filter((f) => f.visibility !== 'dm_secret')
-    : world.folders;
 
   const safeNodes = world.mapConfig.nodes
     .filter((n) => !(playerSafe && n.visibility === 'dm_secret'))
     .map((n) => ({
       ...n,
       dmNotes: playerSafe ? undefined : n.dmNotes,
+      tagIds: playerSafe ? n.tagIds.filter((id) => allowedTagIds.has(id)) : n.tagIds,
       linkedEventIds: n.linkedEventIds.filter((id) => safeEventIds.has(id)),
     }));
   const safeNodeIds = new Set(safeNodes.map((n) => n.id));
@@ -492,7 +494,10 @@ export function buildShareableWorldFile(
     name: scopeTitle && !isFullWorld ? `${world.name} (${scopeTitle})` : world.name,
     discordWebhookUrl: playerSafe ? undefined : world.discordWebhookUrl,
     folders: safeFolders,
-    tags: isFullWorld ? world.tags : world.tags.filter((t) => usedTagIds.has(t.id)),
+    tags:
+      isFullWorld || (events.length === world.events.length && playerSafe)
+        ? allowedTags
+        : allowedTags.filter((t) => usedTagIds.has(t.id)),
     events: safeEvents,
     mapConfig: {
       ...world.mapConfig,

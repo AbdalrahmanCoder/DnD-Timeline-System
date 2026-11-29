@@ -2,40 +2,41 @@ import React, { useMemo, useRef, useState } from 'react';
 import { ImagePlus, Trash2, X } from 'lucide-react';
 import {
   PRESET_TAG_COLORS,
-  TAG_CATEGORY_META,
+  type LoreFolder,
   type Tag,
-  type TagCategory,
 } from '../types';
 import { processUploadedImage } from '../utils/images';
 import { wouldCreateTagCycle } from '../utils/nesting';
-import { CategoryIcon } from './TagPill';
+import { FolderIcon } from './TagPill';
 
 interface TagModalProps {
   existingTag?: Tag | null;
-  defaultCategory?: TagCategory;
+  defaultFolderId?: string;
+  availableFolders: LoreFolder[];
   allTags: Tag[];
   onSave: (tag: Tag) => void;
   onDelete?: (tagId: string) => void;
   onClose: () => void;
 }
 
-const CATEGORIES: TagCategory[] = ['character', 'region', 'faction', 'theme', 'major'];
-
 export const TagModal: React.FC<TagModalProps> = ({
   existingTag,
-  defaultCategory = 'character',
+  defaultFolderId,
+  availableFolders,
   allTags,
   onSave,
   onDelete,
   onClose,
 }) => {
+  const initialFolder =
+    availableFolders.find((f) => f.id === (existingTag?.folderId ?? defaultFolderId)) ??
+    availableFolders.find((f) => !f.isSystemMajor) ??
+    availableFolders[0];
+
   const [name, setName] = useState(existingTag?.name ?? '');
-  const [category, setCategory] = useState<TagCategory>(
-    existingTag?.category ?? defaultCategory
-  );
+  const [folderId, setFolderId] = useState(initialFolder?.id ?? '');
   const [color, setColor] = useState(
-    existingTag?.color ??
-      TAG_CATEGORY_META[existingTag?.category ?? defaultCategory].defaultColor
+    existingTag?.color ?? initialFolder?.color ?? '#d4a853'
   );
   const [description, setDescription] = useState(existingTag?.description ?? '');
   const [parentTagId, setParentTagId] = useState(existingTag?.parentTagId ?? '');
@@ -43,13 +44,21 @@ export const TagModal: React.FC<TagModalProps> = ({
   const [imgError, setImgError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const selectedFolder =
+    availableFolders.find((f) => f.id === folderId) ?? initialFolder;
+
+  const folderNameById = useMemo(
+    () => new Map(availableFolders.map((f) => [f.id, f.name])),
+    [availableFolders]
+  );
+
   const availableParents = useMemo(() => {
     return allTags
       .filter((candidate) => {
         if (!existingTag) return true;
         return !wouldCreateTagCycle(existingTag.id, candidate.id, allTags);
       })
-      .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+      .sort((a, b) => a.name.localeCompare(b.name));
   }, [allTags, existingTag]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -72,16 +81,17 @@ export const TagModal: React.FC<TagModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = name.trim();
-    if (!trimmed) return;
+    if (!trimmed || !selectedFolder) return;
 
     onSave({
       id: existingTag?.id ?? `tag-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: trimmed,
-      category,
+      folderId: selectedFolder.id,
+      category: selectedFolder.semanticKind,
       color,
       description: description.trim(),
       parentTagId: !existingTag?.isSystemMajor && parentTagId ? parentTagId : undefined,
-      isSystemMajor: existingTag?.isSystemMajor ?? category === 'major',
+      isSystemMajor: existingTag?.isSystemMajor ?? Boolean(selectedFolder.isSystemMajor),
       imageUrl: imageUrl.trim() || undefined,
     });
   };
@@ -110,14 +120,24 @@ export const TagModal: React.FC<TagModalProps> = ({
               style={{ borderColor: `${color}88` }}
             >
               {imageUrl ? (
-                <img src={imageUrl} alt={name || 'Tag portrait'} className="w-full h-full object-cover" />
+                <img
+                  src={imageUrl}
+                  alt={name || 'Tag portrait'}
+                  className="w-full h-full object-cover"
+                />
               ) : (
-                <CategoryIcon category={category} className="w-6 h-6" style={{ color }} />
+                <FolderIcon
+                  icon={selectedFolder?.icon ?? 'folder'}
+                  className="w-6 h-6"
+                  style={{ color }}
+                />
               )}
             </div>
             <div className="flex-1 min-w-0 space-y-1.5">
               <div className="text-xs font-medium text-[#e8e3d5]">
-                {category === 'character' ? 'Character Portrait' : 'Tag Emblem / Image'}
+                {selectedFolder?.semanticKind === 'character'
+                  ? 'Character Portrait'
+                  : 'Tag Emblem / Image'}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
@@ -164,22 +184,21 @@ export const TagModal: React.FC<TagModalProps> = ({
             />
           </div>
 
+          {/* Folder Selector */}
           <div>
             <label className="block text-xs font-medium text-[#b8c1d4] mb-1.5">
-              Category
+              Folder
             </label>
             <div className="grid grid-cols-2 gap-1.5">
-              {CATEGORIES.map((cat) => {
-                const active = category === cat;
+              {availableFolders.map((f) => {
+                const active = folderId === f.id;
                 return (
                   <button
-                    key={cat}
+                    key={f.id}
                     type="button"
                     onClick={() => {
-                      setCategory(cat);
-                      if (!existingTag) {
-                        setColor(TAG_CATEGORY_META[cat].defaultColor);
-                      }
+                      setFolderId(f.id);
+                      if (!existingTag) setColor(f.color);
                     }}
                     className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-xs transition-all cursor-pointer ${
                       active
@@ -187,15 +206,21 @@ export const TagModal: React.FC<TagModalProps> = ({
                         : 'bg-[#0e121b] border-[#252e42] text-[#a7b2c7] hover:border-[#374461]'
                     }`}
                   >
-                    <CategoryIcon category={cat} className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{TAG_CATEGORY_META[cat].label}</span>
+                    <FolderIcon
+                      icon={f.icon}
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: f.color }}
+                    />
+                    <span className="truncate">{f.name}</span>
                   </button>
                 );
               })}
             </div>
-            <p className="text-[11px] text-[#7c879d] mt-1.5">
-              {TAG_CATEGORY_META[category].hint}
-            </p>
+            {selectedFolder?.description && (
+              <p className="text-[11px] text-[#7c879d] mt-1.5">
+                {selectedFolder.description}
+              </p>
+            )}
           </div>
 
           {!existingTag?.isSystemMajor && availableParents.length > 0 && (
@@ -209,10 +234,10 @@ export const TagModal: React.FC<TagModalProps> = ({
                 onChange={(e) => setParentTagId(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg bg-[#0d111a] border border-[#2b3449] text-sm text-[#f3ede0] focus:outline-none focus:border-[#d4a853]"
               >
-                <option value="">None (Top-level tag)</option>
+                <option value="">None (Top-level inside folder)</option>
                 {availableParents.map((p) => (
                   <option key={p.id} value={p.id}>
-                    [{TAG_CATEGORY_META[p.category].label}] {p.name}
+                    [{folderNameById.get(p.folderId) ?? p.category}] {p.name}
                   </option>
                 ))}
               </select>

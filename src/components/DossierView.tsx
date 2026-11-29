@@ -7,41 +7,30 @@ import {
   Route,
   Share2,
 } from 'lucide-react';
-import {
-  TAG_CATEGORY_META,
-  type Tag,
-  type TagCategory,
-  type TimelineEvent,
-  type WorldProject,
-} from '../types';
+import type { Tag, TimelineEvent, WorldProject } from '../types';
 import { formatWorldDate } from '../utils/calendar';
-import { computeTagStoryAnalytics } from '../utils/filtering';
-import { CategoryIcon } from './TagPill';
+import { computeTagStoryAnalytics, getVisibleTags } from '../utils/filtering';
+import {
+  canCreateTagInFolder,
+  canEditTag,
+  type PermissionContext,
+} from '../utils/permissions';
+import { FolderIcon } from './TagPill';
 
 interface DossierViewProps {
   world: WorldProject;
-  isPlayerView: boolean;
-  canEditTags: boolean;
+  permissions: PermissionContext;
   canExport: boolean;
   onFocusTagStory: (tagId: string) => void;
   onSelectEvent: (event: TimelineEvent) => void;
   onEditTag: (tag: Tag) => void;
-  onCreateTag: (category: TagCategory) => void;
+  onCreateTag: (folderId?: string) => void;
   onExportTagArc: (tagId: string) => void;
 }
 
-const TABS: Array<{ id: TagCategory | 'all'; label: string }> = [
-  { id: 'character', label: 'Characters' },
-  { id: 'region', label: 'Regions & Kingdoms' },
-  { id: 'faction', label: 'Factions' },
-  { id: 'theme', label: 'Wars & Relics' },
-  { id: 'all', label: 'All Tags' },
-];
-
 export const DossierView: React.FC<DossierViewProps> = ({
   world,
-  isPlayerView,
-  canEditTags,
+  permissions,
   canExport,
   onFocusTagStory,
   onSelectEvent,
@@ -49,50 +38,106 @@ export const DossierView: React.FC<DossierViewProps> = ({
   onCreateTag,
   onExportTagArc,
 }) => {
-  const [activeTab, setActiveTab] = useState<TagCategory | 'all'>('character');
+  const visibleFolders = useMemo(
+    () =>
+      world.folders.filter(
+        (f) => !(permissions.isPlayerView && f.visibility === 'dm_secret')
+      ),
+    [world.folders, permissions.isPlayerView]
+  );
+
+  const defaultTab =
+    visibleFolders.find((f) => f.semanticKind === 'character')?.id ??
+    visibleFolders[0]?.id ??
+    'all';
+
+  const [activeTab, setActiveTab] = useState<string>(defaultTab);
+  const resolvedTab =
+    activeTab === 'all' || visibleFolders.some((f) => f.id === activeTab)
+      ? activeTab
+      : 'all';
+
+  const visibleTags = useMemo(
+    () => getVisibleTags(world, permissions.isPlayerView),
+    [world, permissions.isPlayerView]
+  );
+
+  const folderMap = useMemo(
+    () => new Map(visibleFolders.map((f) => [f.id, f])),
+    [visibleFolders]
+  );
+
+  const tagMap = useMemo(
+    () => new Map(visibleTags.map((t) => [t.id, t])),
+    [visibleTags]
+  );
 
   const dossiers = useMemo(() => {
     const filteredTags =
-      activeTab === 'all'
-        ? world.tags
-        : world.tags.filter((t) => t.category === activeTab);
+      resolvedTab === 'all'
+        ? visibleTags
+        : visibleTags.filter((t) => t.folderId === resolvedTab);
 
     return filteredTags
-      .map((tag) => computeTagStoryAnalytics(tag, world, isPlayerView))
-      .sort((a, b) => b.events.length - a.events.length || a.tag.name.localeCompare(b.tag.name));
-  }, [world, activeTab, isPlayerView]);
+      .map((tag) => computeTagStoryAnalytics(tag, world, permissions.isPlayerView))
+      .sort(
+        (a, b) =>
+          b.events.length - a.events.length || a.tag.name.localeCompare(b.tag.name)
+      );
+  }, [visibleTags, world, resolvedTab, permissions.isPlayerView]);
 
-  const tagMap = useMemo(() => new Map(world.tags.map((t) => [t.id, t])), [world.tags]);
+  const activeFolderObj = resolvedTab !== 'all' ? folderMap.get(resolvedTab) : undefined;
+  const mayCreateInActive = activeFolderObj
+    ? canCreateTagInFolder(activeFolderObj, permissions)
+    : visibleFolders.some((f) => canCreateTagInFolder(f, permissions));
 
   return (
     <div className="max-w-6xl mx-auto space-y-5 pb-16">
-      {/* Header & Category Tabs */}
+      {/* Dynamic Folder Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5 bg-[#121722] p-1 rounded-xl border border-[#232c40]">
-          {TABS.map((tab) => (
+          {visibleFolders.map((folder) => (
             <button
-              key={tab.id}
+              key={folder.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                activeTab === tab.id
+              onClick={() => setActiveTab(folder.id)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                resolvedTab === folder.id
                   ? 'bg-[#d4a853]/22 text-[#f8e6bd]'
                   : 'text-[#8e9ab0] hover:text-[#e8e3d5]'
               }`}
             >
-              {tab.label}
+              <FolderIcon
+                icon={folder.icon}
+                className="w-3.5 h-3.5"
+                style={{ color: folder.color }}
+              />
+              {folder.name}
             </button>
           ))}
-        </div>
-
-        {canEditTags && (
           <button
             type="button"
-            onClick={() => onCreateTag(activeTab === 'all' ? 'character' : activeTab)}
+            onClick={() => setActiveTab('all')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              resolvedTab === 'all'
+                ? 'bg-[#d4a853]/22 text-[#f8e6bd]'
+                : 'text-[#8e9ab0] hover:text-[#e8e3d5]'
+            }`}
+          >
+            All Folders
+          </button>
+        </div>
+
+        {mayCreateInActive && (
+          <button
+            type="button"
+            onClick={() =>
+              onCreateTag(resolvedTab === 'all' ? undefined : resolvedTab)
+            }
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1c2436] hover:bg-[#253048] border border-[#323f5c] text-xs font-medium text-[#ebe5d8] cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5 text-[#d4a853]" />
-            New {activeTab === 'all' ? 'Tag' : TAG_CATEGORY_META[activeTab].label}
+            New Tag{activeFolderObj ? ` in ${activeFolderObj.name}` : ''}
           </button>
         )}
       </div>
@@ -100,20 +145,21 @@ export const DossierView: React.FC<DossierViewProps> = ({
       {/* Dossier Cards Grid */}
       {dossiers.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[#2b3449] p-12 text-center text-sm text-[#8c97ad]">
-          No tags in this category yet.
+          No tags in this folder yet.
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {dossiers.map((dossier) => {
             const { tag, events, spanLabel, coOccurringTags, childRegions } = dossier;
             const parentTag = tag.parentTagId ? tagMap.get(tag.parentTagId) : undefined;
+            const folder = folderMap.get(tag.folderId);
+            const mayEditThis = canEditTag(tag, world.folders, permissions);
 
             return (
               <div
                 key={tag.id}
                 className="rounded-xl border border-[#242d42] bg-[#131824] flex flex-col overflow-hidden hover:border-[#394869] transition-colors"
               >
-                {/* Card Top Accent & Bio */}
                 <div
                   className="p-4 border-b border-[#20283a]"
                   style={{
@@ -140,12 +186,16 @@ export const DossierView: React.FC<DossierViewProps> = ({
                               backgroundColor: `${tag.color}15`,
                             }}
                           >
-                            <CategoryIcon category={tag.category} className="w-3 h-3" />
-                            {TAG_CATEGORY_META[tag.category].label}
+                            <FolderIcon
+                              icon={folder?.icon ?? 'folder'}
+                              className="w-3 h-3"
+                            />
+                            {folder?.name ?? tag.category}
                           </span>
                           {parentTag && (
                             <span className="text-[11px] text-[#8d98ae]">
-                              inside <strong className="text-[#cfd7e8]">{parentTag.name}</strong>
+                              inside{' '}
+                              <strong className="text-[#cfd7e8]">{parentTag.name}</strong>
                             </span>
                           )}
                         </div>
@@ -156,7 +206,7 @@ export const DossierView: React.FC<DossierViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      {canEditTags && (
+                      {mayEditThis && (
                         <button
                           type="button"
                           onClick={() => onEditTag(tag)}
@@ -250,9 +300,10 @@ export const DossierView: React.FC<DossierViewProps> = ({
                                   {formatWorldDate(ev.startDate, world.calendar, 'compact')}
                                 </span>
                                 <div className="flex items-center gap-1">
-                                  {ev.visibility === 'dm_secret' && !isPlayerView && (
-                                    <EyeOff className="w-3 h-3 text-[#c084fc]" />
-                                  )}
+                                  {ev.visibility === 'dm_secret' &&
+                                    !permissions.isPlayerView && (
+                                      <EyeOff className="w-3 h-3 text-[#c084fc]" />
+                                    )}
                                   {otherRegions.slice(0, 2).map((r) => (
                                     <span
                                       key={r.id}
@@ -279,7 +330,6 @@ export const DossierView: React.FC<DossierViewProps> = ({
                   )}
                 </div>
 
-                {/* Footer with quick co-occurrence summary & focus button */}
                 <div className="px-4 py-2.5 bg-[#0f131d] border-t border-[#1e2638] flex items-center justify-between gap-2">
                   <div className="text-[11px] text-[#7c879d] truncate">
                     {coOccurringTags.length > 0 ? (

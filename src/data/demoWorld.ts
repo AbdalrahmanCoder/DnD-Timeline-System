@@ -1,4 +1,8 @@
-import type { WorldProject } from '../types';
+import {
+  createDefaultTagFolders,
+  DEFAULT_FOLDER_IDS,
+  type WorldProject,
+} from '../types';
 
 export function createDemoWorld(): WorldProject {
   return {
@@ -65,49 +69,61 @@ export function createDemoWorld(): WorldProject {
         roleNote: 'Rosenmark Defector',
       },
     ],
+    // These ARE the sidebar folders (DM-named, with per-folder player owners & rename access)
     folders: [
       {
-        id: 'folder-world-canon',
-        name: 'World Canon & Major Eras',
+        id: DEFAULT_FOLDER_IDS.major,
+        name: 'Master World Scope',
         color: '#d4a853',
-        description: 'Official master world milestones curated strictly by the DM.',
+        icon: 'crown',
+        semanticKind: 'major',
+        description: 'World-defining eras, wars, treaties, and planetary milestones.',
+        renameAccess: 'dm_only',
+        visibility: 'public',
+        isSystemMajor: true,
+      },
+      {
+        id: DEFAULT_FOLDER_IDS.character,
+        name: 'Characters',
+        color: '#60a5fa',
+        icon: 'user',
+        semanticKind: 'character',
+        description: 'Named generals, rulers, scouts, and NPCs tracked across time.',
         renameAccess: 'dm_only',
         visibility: 'public',
       },
       {
-        id: 'folder-florence',
-        name: 'Florentine Civic Archives',
-        color: '#d97706',
-        description: 'Southern duchy histories and battle records entrusted to Alex.',
+        id: DEFAULT_FOLDER_IDS.region,
+        name: 'Regions & Kingdoms',
+        color: '#f59e0b',
+        icon: 'map_pin',
+        semanticKind: 'region',
+        description: 'Countries, provinces, cities, and branching regional lore.',
         ownerPlayerId: 'player-alex',
         renameAccess: 'owner_only',
         visibility: 'public',
       },
       {
-        id: 'folder-rosenmark',
-        name: 'Rosenmark War Dispatches',
-        color: '#dc2626',
-        description: 'Imperial military logs and Markus von Wolfgrädt field reports.',
+        id: DEFAULT_FOLDER_IDS.faction,
+        name: 'Factions & Orders',
+        color: '#a78bfa',
+        icon: 'shield',
+        semanticKind: 'faction',
+        description: 'Regiments, civic guards, and secret noble cabals.',
         ownerPlayerId: 'player-sam',
         renameAccess: 'owner_only',
         visibility: 'public',
       },
       {
-        id: 'folder-frontier',
-        name: 'Valenhorn Frontier Rumors',
-        color: '#0d9488',
-        description: 'Shared party notes & border sightings — any player may rename this folder.',
+        id: DEFAULT_FOLDER_IDS.theme,
+        name: 'Wars, Arcs & Relics',
+        color: '#34d399',
+        icon: 'sparkles',
+        semanticKind: 'theme',
+        description: 'Conflicts, quests, relics, and shared party threads.',
         ownerPlayerId: 'player-maya',
         renameAccess: 'all_players',
         visibility: 'public',
-      },
-      {
-        id: 'folder-dm-secrets',
-        name: 'Crimson Pact Conspiracy (DM)',
-        color: '#a855f7',
-        description: 'Hidden campaign truth & Act II plot triggers.',
-        renameAccess: 'dm_only',
-        visibility: 'dm_secret',
       },
     ],
     mapConfig: {
@@ -283,20 +299,20 @@ export function createDemoWorld(): WorldProject {
       ],
     },
     tags: [
-      // Master Scope
       {
         id: 'tag-major',
         name: 'Major',
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'major',
         color: '#d4a853',
         description:
           'Master world timeline events: broad war time-frames, planetary omens, treaties, and era transitions.',
         isSystemMajor: true,
       },
-      // Regions & Kingdoms
       {
         id: 'tag-florence',
         name: 'Florence',
+        folderId: DEFAULT_FOLDER_IDS.region,
         category: 'region',
         color: '#d97706',
         description:
@@ -305,6 +321,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-ironpass',
         name: 'Ironpass',
+        folderId: DEFAULT_FOLDER_IDS.region,
         category: 'region',
         color: '#f59e0b',
         parentTagId: 'tag-florence',
@@ -314,6 +331,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-rosenmark',
         name: 'Rosenmark',
+        folderId: DEFAULT_FOLDER_IDS.region,
         category: 'region',
         color: '#dc2626',
         description:
@@ -322,6 +340,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-duskford',
         name: 'Duskford',
+        folderId: DEFAULT_FOLDER_IDS.region,
         category: 'region',
         color: '#ef4444',
         parentTagId: 'tag-rosenmark',
@@ -331,15 +350,16 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-valenhorn',
         name: 'Valenhorn',
+        folderId: DEFAULT_FOLDER_IDS.region,
         category: 'region',
         color: '#0d9488',
         description:
           'Fog-shrouded highland march wedged between Florence and Rosenmark; haven for partisans and exiles.',
       },
-      // Characters
       {
         id: 'tag-markus',
         name: 'Markus von Wolfgrädt',
+        folderId: DEFAULT_FOLDER_IDS.character,
         category: 'character',
         color: '#60a5fa',
         description:
@@ -348,6 +368,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-elena',
         name: 'Duchess Elena of Florence',
+        folderId: DEFAULT_FOLDER_IDS.character,
         category: 'character',
         color: '#f472b6',
         description:
@@ -356,6 +377,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-vane',
         name: 'Arch-Chancellor Vane',
+        folderId: DEFAULT_FOLDER_IDS.character,
         category: 'character',
         color: '#a78bfa',
         description:
@@ -364,15 +386,16 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-kaelen',
         name: 'Kaelen the Ash-Sworn',
+        folderId: DEFAULT_FOLDER_IDS.character,
         category: 'character',
         color: '#34d399',
         description:
           'Valenhorn border scout and relic hunter tracking artifacts from the Age of Embers.',
       },
-      // Factions
       {
         id: 'tag-iron-wolf',
         name: 'Iron Wolf Regiment',
+        folderId: DEFAULT_FOLDER_IDS.faction,
         category: 'faction',
         color: '#94a3b8',
         description:
@@ -381,6 +404,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-civic-guard',
         name: 'Florentine Civic Guard',
+        folderId: DEFAULT_FOLDER_IDS.faction,
         category: 'faction',
         color: '#fbbf24',
         description:
@@ -389,15 +413,16 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-crimson-pact',
         name: 'Crimson Pact',
+        folderId: DEFAULT_FOLDER_IDS.faction,
         category: 'faction',
         color: '#c084fc',
         description:
           'Clandestine cabal inside Rosenmark nobility seeking ancient Ember-age weapons.',
       },
-      // Wars, Arcs & Relics
       {
         id: 'tag-twin-crowns',
         name: 'War of the Twin Crowns',
+        folderId: DEFAULT_FOLDER_IDS.theme,
         category: 'theme',
         color: '#fb923c',
         description:
@@ -406,6 +431,7 @@ export function createDemoWorld(): WorldProject {
       {
         id: 'tag-sunblade',
         name: 'Sunblade Relic',
+        folderId: DEFAULT_FOLDER_IDS.theme,
         category: 'theme',
         color: '#facc15',
         description:
@@ -423,7 +449,6 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'The impact site still leaks residual aether beneath Ironpass; the Sunblade Vault was sealed immediately after this event.',
         visibility: 'public',
-        folderId: 'folder-world-canon',
         tagIds: ['tag-major', 'tag-valenhorn', 'tag-sunblade'],
         locationNote: 'Eastern Basin / Valenhorn Rim',
       },
@@ -435,7 +460,6 @@ export function createDemoWorld(): WorldProject {
         summary:
           'For fourteen consecutive nights a blood-red comet burned across the northern sky. Astronomers in both Florence and Rosenmark recorded the omen as a herald of war.',
         visibility: 'public',
-        folderId: 'folder-world-canon',
         tagIds: ['tag-major'],
         locationNote: 'Visible across the entire hemisphere',
       },
@@ -449,7 +473,6 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Arch-Chancellor Vane opposed this appointment from day one because Markus refused to swear private allegiance to the Crimson Pact.',
         visibility: 'public',
-        folderId: 'folder-rosenmark',
         tagIds: ['tag-rosenmark', 'tag-duskford', 'tag-markus', 'tag-iron-wolf'],
         locationNote: 'Duskford Citadel, Rosenmark',
       },
@@ -463,7 +486,6 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Key campaign reveal: the entire War of the Twin Crowns was engineered so the Pact could excavate vaults beneath Ironpass under the cover of invasion.',
         visibility: 'dm_secret',
-        folderId: 'folder-dm-secrets',
         tagIds: ['tag-rosenmark', 'tag-duskford', 'tag-vane', 'tag-crimson-pact'],
         locationNote: 'Chancellery Vaults, Duskford',
       },
@@ -478,7 +500,6 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Five decisive engagements define this war—three commanded by Markus von Wolfgrädt.',
         visibility: 'public',
-        folderId: 'folder-world-canon',
         tagIds: ['tag-major', 'tag-florence', 'tag-rosenmark', 'tag-twin-crowns'],
         locationNote: 'Florence, Rosenmark & Valenhorn Fronts',
       },
@@ -492,7 +513,6 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Markus deliberately spared the town granaries against Vane’s scorched-earth orders, earning grudging respect among Florentine border lords.',
         visibility: 'public',
-        folderId: 'folder-florence',
         tagIds: [
           'tag-florence',
           'tag-rosenmark',
@@ -513,7 +533,6 @@ export function createDemoWorld(): WorldProject {
         summary:
           'While Markus held the northern supply roads, Rosenmark siege divisions battered Bellavista Gate for nearly three months. Duchess Elena personally rallied the Florentine Civic Guard to break the blockade.',
         visibility: 'public',
-        folderId: 'folder-florence',
         tagIds: [
           'tag-florence',
           'tag-rosenmark',
@@ -534,7 +553,6 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'A surviving Florentine captain from this battle now runs the tavern where the party starts the campaign.',
         visibility: 'public',
-        folderId: 'folder-rosenmark',
         tagIds: [
           'tag-rosenmark',
           'tag-florence',
@@ -555,7 +573,6 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Those dispatches contained the first map coordinates to the Sunblade Vault—Kaelen never turned them over to Florence.',
         visibility: 'public',
-        folderId: 'folder-frontier',
         tagIds: ['tag-valenhorn', 'tag-rosenmark', 'tag-kaelen', 'tag-twin-crowns'],
         parentEventId: 'evt-war-twin-crowns',
         locationNote: 'Valenhorn High Pass',
@@ -570,7 +587,6 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'During the chaos after dusk, Markus intercepted Crimson Pact agents digging beneath the Ironpass cairns—planting the seed for his betrayal.',
         visibility: 'public',
-        folderId: 'folder-florence',
         tagIds: [
           'tag-florence',
           'tag-ironpass',
@@ -594,7 +610,6 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Secret codicil: Vane quietly granted Crimson Pact scholars unrestricted excavation permits along the Valenhorn border.',
         visibility: 'public',
-        folderId: 'folder-world-canon',
         tagIds: [
           'tag-major',
           'tag-florence',
@@ -618,7 +633,6 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Players begin believing the official Imperial rumor. Finding Markus alive in Valenhorn is the Act II turning point.',
         visibility: 'myth',
-        folderId: 'folder-rosenmark',
         tagIds: ['tag-rosenmark', 'tag-valenhorn', 'tag-markus', 'tag-vane', 'tag-iron-wolf'],
         locationNote: 'Duskford → Valenhorn Highlands',
       },
@@ -630,7 +644,6 @@ export function createDemoWorld(): WorldProject {
         summary:
           'With the old Rosenmark Emperor dying without an heir and the Imperial Seal fractured in open session, scholars across the Marches declared the first year of the Broken Crown.',
         visibility: 'public',
-        folderId: 'folder-world-canon',
         tagIds: ['tag-major', 'tag-rosenmark', 'tag-florence'],
         locationNote: 'Imperial Hall, Rosenmark',
       },
@@ -644,7 +657,6 @@ export function createDemoWorld(): WorldProject {
         dmNotes:
           'Session 1 starts three days before this date! Adjust timing based on player choices.',
         visibility: 'dm_secret',
-        folderId: 'folder-dm-secrets',
         tagIds: ['tag-florence', 'tag-ironpass', 'tag-kaelen', 'tag-markus', 'tag-sunblade'],
         locationNote: 'Subterranean Vaults of Ironpass, Florence',
       },
@@ -693,16 +705,7 @@ export function createBlankWorld(name = 'Untitled Realm'): WorldProject {
       ],
     },
     players: [],
-    folders: [
-      {
-        id: 'folder-general',
-        name: 'World Lore',
-        color: '#d4a853',
-        description: 'Primary campaign chronicle folder.',
-        renameAccess: 'dm_only',
-        visibility: 'public',
-      },
-    ],
+    folders: createDefaultTagFolders(),
     mapConfig: {
       title: `${name} Atlas`,
       nodes: [],
@@ -712,6 +715,7 @@ export function createBlankWorld(name = 'Untitled Realm'): WorldProject {
       {
         id: 'tag-major',
         name: 'Major',
+        folderId: DEFAULT_FOLDER_IDS.major,
         category: 'major',
         color: '#d4a853',
         description: 'Master world timeline milestones, wars, and era transitions.',

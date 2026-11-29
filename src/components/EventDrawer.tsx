@@ -3,7 +3,6 @@ import {
   Copy,
   Eye,
   EyeOff,
-  Folder,
   GitBranch,
   HelpCircle,
   ImagePlus,
@@ -13,33 +12,29 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import {
-  TAG_CATEGORY_META,
-  type EventVisibility,
-  type Tag,
-  type TagCategory,
-  type TimelineEvent,
-  type WorldDate,
-  type WorldProject,
+import type {
+  EventVisibility,
+  Tag,
+  TimelineEvent,
+  WorldDate,
+  WorldProject,
 } from '../types';
 import { formatDateRange } from '../utils/calendar';
-import { getEffectiveSummary } from '../utils/filtering';
+import { getEffectiveSummary, getVisibleTags } from '../utils/filtering';
 import { processUploadedImage } from '../utils/images';
 import {
   canEditEvent,
-  canEditTags,
   canUnlockDmView,
   getEditableFoldersForCurrentUser,
   isDm,
   type PermissionContext,
 } from '../utils/permissions';
-import { CategoryIcon, TagPill } from './TagPill';
+import { FolderIcon, TagPill } from './TagPill';
 
 interface EventDrawerProps {
   world: WorldProject;
   event: TimelineEvent | null;
   defaultTagIds?: string[];
-  defaultFolderId?: string;
   permissions: PermissionContext;
   onSave: (event: TimelineEvent) => void;
   onDelete: (eventId: string) => void;
@@ -49,13 +44,10 @@ interface EventDrawerProps {
   onClose: () => void;
 }
 
-const TAG_GROUPS: TagCategory[] = ['major', 'character', 'region', 'faction', 'theme'];
-
 export const EventDrawer: React.FC<EventDrawerProps> = ({
   world,
   event,
   defaultTagIds = [],
-  defaultFolderId,
   permissions,
   onSave,
   onDelete,
@@ -70,24 +62,28 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
     [world.folders, permissions]
   );
 
+  const visibleFolders = useMemo(
+    () =>
+      world.folders.filter(
+        (f) => !(permissions.isPlayerView && f.visibility === 'dm_secret')
+      ),
+    [world.folders, permissions.isPlayerView]
+  );
+
+  const visibleTags = useMemo(
+    () => getVisibleTags(world, permissions.isPlayerView),
+    [world, permissions.isPlayerView]
+  );
+
   const canModifyThisEvent = event
-    ? canEditEvent(event, world.folders, permissions)
+    ? canEditEvent(event, world, permissions)
     : userIsDm || editableFolders.length > 0;
 
   const defaultEraId = world.calendar.eras[1]?.id ?? world.calendar.eras[0]?.id ?? 'era-1';
-  const initialFolderId =
-    event?.folderId ??
-    (defaultFolderId &&
-    editableFolders.some((f) => f.id === defaultFolderId)
-      ? defaultFolderId
-      : !userIsDm
-        ? editableFolders[0]?.id ?? ''
-        : '');
 
   const [title, setTitle] = useState(event?.title ?? '');
   const [subtitle, setSubtitle] = useState(event?.subtitle ?? '');
   const [locationNote, setLocationNote] = useState(event?.locationNote ?? '');
-  const [folderId, setFolderId] = useState(initialFolderId);
   const [visibility, setVisibility] = useState<EventVisibility>(
     event?.visibility ?? 'public'
   );
@@ -109,12 +105,13 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
   const imgInputRef = useRef<HTMLInputElement>(null);
 
   const [newTagName, setNewTagName] = useState('');
-  const [newTagCategory, setNewTagCategory] = useState<TagCategory>('character');
+  const [newTagFolderId, setNewTagFolderId] = useState(
+    editableFolders.find((f) => !f.isSystemMajor)?.id ?? editableFolders[0]?.id ?? ''
+  );
 
-  const tagMap = useMemo(() => new Map(world.tags.map((t) => [t.id, t])), [world.tags]);
-  const folderMap = useMemo(
-    () => new Map(world.folders.map((f) => [f.id, f])),
-    [world.folders]
+  const tagMap = useMemo(
+    () => new Map(visibleTags.map((t) => [t.id, t])),
+    [visibleTags]
   );
 
   const parentCandidates = useMemo(
@@ -148,16 +145,17 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
   };
 
   const handleInlineCreateTag = () => {
-    if (!canEditTags(permissions)) return;
+    const targetFolder = editableFolders.find((f) => f.id === newTagFolderId);
     const trimmed = newTagName.trim();
-    if (!trimmed) return;
+    if (!trimmed || !targetFolder) return;
     const created: Tag = {
       id: `tag-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: trimmed,
-      category: newTagCategory,
-      color: TAG_CATEGORY_META[newTagCategory].defaultColor,
+      folderId: targetFolder.id,
+      category: targetFolder.semanticKind,
+      color: targetFolder.color,
       description: '',
-      isSystemMajor: newTagCategory === 'major',
+      isSystemMajor: Boolean(targetFolder.isSystemMajor),
     };
     onQuickCreateTag(created);
     setTagIds((prev) => [...prev, created.id]);
@@ -173,7 +171,6 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
       title: title.trim(),
       subtitle: subtitle.trim() || undefined,
       locationNote: locationNote.trim() || undefined,
-      folderId: folderId || undefined,
       visibility: userIsDm ? visibility : 'public',
       startDate: {
         ...startDate,
@@ -202,7 +199,7 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
     onSave(saved);
   };
 
-  // Read-Only Lore Inspection Mode (for Restricted Players or Player Preview on non-owned events)
+  // Read-Only Lore Inspection Mode
   if (!canModifyThisEvent && event) {
     const { text, isMythVersion } = getEffectiveSummary(event, true);
     const evTags = event.tagIds
@@ -211,7 +208,6 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
     const parent = event.parentEventId
       ? world.events.find((e) => e.id === event.parentEventId)
       : undefined;
-    const folder = event.folderId ? folderMap.get(event.folderId) : undefined;
 
     return (
       <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs">
@@ -256,14 +252,8 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
               )}
             </div>
 
-            {(event.locationNote || parent || folder) && (
+            {(event.locationNote || parent) && (
               <div className="flex flex-wrap gap-3 text-xs text-[#a9b4c9]">
-                {folder && folder.visibility !== 'dm_secret' && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Folder className="w-3.5 h-3.5" style={{ color: folder.color }} />
-                    {folder.name}
-                  </span>
-                )}
                 {event.locationNote && (
                   <span className="inline-flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-[#d4a853]" />
@@ -292,7 +282,7 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
             {evTags.length > 0 && (
               <div className="pt-3 border-t border-[#222a3c]">
                 <div className="text-[11px] uppercase tracking-wider text-[#7e8aa1] font-semibold mb-2">
-                  Associated Characters, Regions &amp; Tags
+                  Associated Tags
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {evTags.map((t) => (
@@ -332,7 +322,6 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-xs">
       <div className="w-full max-w-xl h-full bg-[#121722] border-l border-[#273147] shadow-2xl flex flex-col">
-        {/* Header */}
         <div className="px-5 py-4 border-b border-[#222a3c] flex items-center justify-between">
           <div>
             <h2 className="font-display text-lg text-[#f7f2e7]">
@@ -340,8 +329,8 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
             </h2>
             <p className="text-[11px] text-[#8490a8]">
               {userIsDm
-                ? 'Tag characters, regions, assign a folder, or import scene artwork.'
-                : 'Player Contributor: adding/editing public lore inside your owned folder.'}
+                ? 'Associate tags from your folders or import scene artwork.'
+                : 'Player Contributor: adding/editing public lore for your owned folders.'}
             </p>
           </div>
           <button
@@ -353,7 +342,6 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
           </button>
         </div>
 
-        {/* Form Body */}
         <form
           id="event-editor-form"
           onSubmit={handleSubmit}
@@ -407,7 +395,7 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
                   type="text"
                   value={imageCaption}
                   onChange={(e) => setImageCaption(e.target.value)}
-                  placeholder="Optional image caption (e.g. 'The Iron Wolves crossing Sunbridge at dawn')"
+                  placeholder="Optional image caption..."
                   className="w-full px-2.5 py-1.5 rounded-md bg-[#161c2a] border border-[#2a344a] text-xs text-[#e8e3d5] placeholder-[#606c84] focus:outline-none focus:border-[#d4a853]"
                 />
               </div>
@@ -415,7 +403,7 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
             {imgError && <p className="text-[11px] text-[#f87171]">{imgError}</p>}
           </div>
 
-          {/* Title, Subtitle, Location & Folder */}
+          {/* Title, Subtitle, Location */}
           <div className="space-y-3">
             <div>
               <label className="block text-xs font-medium text-[#b8c1d4] mb-1">
@@ -458,28 +446,6 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
                 />
               </div>
             </div>
-
-            {/* Lore Folder Dropdown */}
-            {editableFolders.length > 0 && (
-              <div>
-                <label className="block text-xs font-medium text-[#b8c1d4] mb-1">
-                  Lore Folder
-                </label>
-                <select
-                  value={folderId}
-                  onChange={(e) => setFolderId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-[#0c1018] border border-[#2b3449] text-xs text-[#f3ede0] focus:outline-none focus:border-[#d4a853]"
-                >
-                  {userIsDm && <option value="">Unfiled (No Folder)</option>}
-                  {editableFolders.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                      {f.visibility === 'dm_secret' ? ' (DM Secret)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
           </div>
 
           {/* Custom Calendar Date Picker */}
@@ -675,29 +641,33 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
             </select>
           </div>
 
-          {/* Multi-Tag Association Picker */}
+          {/* Multi-Tag Picker grouped dynamically by Folders */}
           <div className="rounded-xl border border-[#242d40] bg-[#0e121b] p-3.5 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[#d4a853]">
                 Associated Tags ({tagIds.length})
               </span>
               <span className="text-[10px] text-[#7c879d]">
-                Associate Characters, Regions, Nations, or Major scope
+                Organized by your folders
               </span>
             </div>
 
             <div className="space-y-2.5">
-              {TAG_GROUPS.map((cat) => {
-                const catTags = world.tags.filter((t) => t.category === cat);
-                if (catTags.length === 0) return null;
+              {visibleFolders.map((folder) => {
+                const folderTags = visibleTags.filter((t) => t.folderId === folder.id);
+                if (folderTags.length === 0) return null;
                 return (
-                  <div key={cat} className="space-y-1">
+                  <div key={folder.id} className="space-y-1">
                     <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-[#7e8aa1] font-semibold">
-                      <CategoryIcon category={cat} className="w-3 h-3" />
-                      {TAG_CATEGORY_META[cat].plural}
+                      <FolderIcon
+                        icon={folder.icon}
+                        className="w-3 h-3"
+                        style={{ color: folder.color }}
+                      />
+                      {folder.name}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {catTags.map((tag) => {
+                      {folderTags.map((tag) => {
                         const active = tagIds.includes(tag.id);
                         return (
                           <button
@@ -733,7 +703,7 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
               })}
             </div>
 
-            {canEditTags(permissions) && (
+            {editableFolders.length > 0 && (
               <div className="pt-2.5 border-t border-[#1e2638] flex flex-wrap gap-1.5">
                 <input
                   type="text"
@@ -745,19 +715,19 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
                       handleInlineCreateTag();
                     }
                   }}
-                  placeholder="Quick-create new tag (e.g. General Otto)..."
-                  className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-md bg-[#161c2a] border border-[#2a344a] text-xs text-[#f3ede0] placeholder-[#606c84] focus:outline-none focus:border-[#d4a853]"
+                  placeholder="Quick-create new tag..."
+                  className="flex-1 min-w-[150px] px-2.5 py-1.5 rounded-md bg-[#161c2a] border border-[#2a344a] text-xs text-[#f3ede0] placeholder-[#606c84] focus:outline-none focus:border-[#d4a853]"
                 />
                 <select
-                  value={newTagCategory}
-                  onChange={(e) => setNewTagCategory(e.target.value as TagCategory)}
-                  className="px-2 py-1.5 rounded-md bg-[#161c2a] border border-[#2a344a] text-xs text-[#d6dce8]"
+                  value={newTagFolderId}
+                  onChange={(e) => setNewTagFolderId(e.target.value)}
+                  className="px-2 py-1.5 rounded-md bg-[#161c2a] border border-[#2a344a] text-xs text-[#d6dce8] max-w-[150px]"
                 >
-                  <option value="character">Character</option>
-                  <option value="region">Region</option>
-                  <option value="faction">Faction</option>
-                  <option value="theme">Arc / Relic</option>
-                  <option value="major">Major</option>
+                  {editableFolders.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
                 </select>
                 <button
                   type="button"
@@ -771,7 +741,6 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
             )}
           </div>
 
-          {/* Visibility Mode (DM only) */}
           {userIsDm && (
             <div>
               <label className="block text-xs font-medium text-[#b8c1d4] mb-1.5">
@@ -820,7 +789,6 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
             </div>
           )}
 
-          {/* Lore Text Fields */}
           <div>
             <label className="block text-xs font-medium text-[#b8c1d4] mb-1">
               {userIsDm && visibility === 'myth'
@@ -868,7 +836,6 @@ export const EventDrawer: React.FC<EventDrawerProps> = ({
           )}
         </form>
 
-        {/* Footer Actions */}
         <div className="px-5 py-3.5 border-t border-[#222a3c] bg-[#0e121b] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1">
             {event && userIsDm && (

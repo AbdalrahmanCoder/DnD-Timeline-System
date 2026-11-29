@@ -19,12 +19,16 @@ export interface FilterOptions {
   isPlayerView: boolean;
   includeSubRegions?: boolean;
   eraFilterId?: string | 'all';
-  folderFilterId?: string | 'all';
 }
 
-/**
- * Expands a tag to include all recursively nested descendant tags.
- */
+export function getVisibleTags(world: WorldProject, isPlayerView: boolean): Tag[] {
+  if (!isPlayerView) return world.tags;
+  const secretFolderIds = new Set(
+    world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
+  );
+  return world.tags.filter((t) => !secretFolderIds.has(t.folderId));
+}
+
 export function expandTagWithDescendants(tagId: string, allTags: Tag[]): Set<string> {
   const result = new Set<string>([tagId]);
   let changed = true;
@@ -58,34 +62,19 @@ export function filterEvents(world: WorldProject, options: FilterOptions): Timel
     isPlayerView,
     includeSubRegions = true,
     eraFilterId = 'all',
-    folderFilterId = 'all',
   } = options;
 
   const q = searchQuery.trim().toLowerCase();
-  const tagMap = new Map(world.tags.map((t) => [t.id, t]));
-  const secretFolderIds = new Set(
-    world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
-  );
+  const visibleTags = getVisibleTags(world, isPlayerView);
+  const tagMap = new Map(visibleTags.map((t) => [t.id, t]));
 
   const expandedSelectedSets = selectedTagIds.map((id) =>
-    includeSubRegions ? expandTagWithDescendants(id, world.tags) : new Set([id])
+    includeSubRegions ? expandTagWithDescendants(id, visibleTags) : new Set([id])
   );
 
   const filtered = world.events.filter((ev) => {
     if (isPlayerView && ev.visibility === 'dm_secret') {
       return false;
-    }
-
-    if (isPlayerView && ev.folderId && secretFolderIds.has(ev.folderId)) {
-      return false;
-    }
-
-    if (folderFilterId !== 'all') {
-      if (folderFilterId === 'unfiled') {
-        if (ev.folderId) return false;
-      } else if (ev.folderId !== folderFilterId) {
-        return false;
-      }
     }
 
     if (eraFilterId !== 'all' && ev.startDate.eraId !== eraFilterId) {
@@ -137,17 +126,14 @@ export function getTagEventCount(
   isPlayerView: boolean,
   includeSubRegions = true
 ): number {
+  const visibleTags = getVisibleTags(world, isPlayerView);
   const allowed = includeSubRegions
-    ? expandTagWithDescendants(tagId, world.tags)
+    ? expandTagWithDescendants(tagId, visibleTags)
     : new Set([tagId]);
-  const secretFolderIds = new Set(
-    world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
-  );
 
   let count = 0;
   for (const ev of world.events) {
     if (isPlayerView && ev.visibility === 'dm_secret') continue;
-    if (isPlayerView && ev.folderId && secretFolderIds.has(ev.folderId)) continue;
     if (ev.tagIds.some((tid) => allowed.has(tid))) count++;
   }
   return count;
@@ -169,16 +155,13 @@ export function computeTagStoryAnalytics(
   isPlayerView: boolean,
   calendar: CustomCalendar = world.calendar
 ): TagStoryAnalytics {
-  const allowed = expandTagWithDescendants(tag.id, world.tags);
-  const secretFolderIds = new Set(
-    world.folders.filter((f) => f.visibility === 'dm_secret').map((f) => f.id)
-  );
+  const visibleTags = getVisibleTags(world, isPlayerView);
+  const allowed = expandTagWithDescendants(tag.id, visibleTags);
 
   const matching = sortEventsChronologically(
     world.events.filter(
       (ev) =>
         !(isPlayerView && ev.visibility === 'dm_secret') &&
-        !(isPlayerView && ev.folderId && secretFolderIds.has(ev.folderId)) &&
         ev.tagIds.some((id) => allowed.has(id))
     ),
     calendar
@@ -192,14 +175,14 @@ export function computeTagStoryAnalytics(
     }
   }
 
-  const tagById = new Map(world.tags.map((t) => [t.id, t]));
+  const tagById = new Map(visibleTags.map((t) => [t.id, t]));
   const coOccurringTags = Array.from(coMap.entries())
     .map(([id, count]) => ({ tag: tagById.get(id), count }))
     .filter((item): item is { tag: Tag; count: number } => Boolean(item.tag))
     .sort((a, b) => b.count - a.count || a.tag.name.localeCompare(b.tag.name))
     .slice(0, 8);
 
-  const childRegions = world.tags.filter((t) => t.parentTagId === tag.id);
+  const childRegions = visibleTags.filter((t) => t.parentTagId === tag.id);
 
   let firstDateLabel: string | null = null;
   let lastDateLabel: string | null = null;

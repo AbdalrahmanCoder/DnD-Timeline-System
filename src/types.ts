@@ -1,8 +1,23 @@
 export type TagCategory = 'major' | 'region' | 'character' | 'faction' | 'theme';
 
+export type FolderIconKind =
+  | 'crown'
+  | 'user'
+  | 'map_pin'
+  | 'shield'
+  | 'sparkles'
+  | 'folder'
+  | 'book'
+  | 'compass'
+  | 'flame'
+  | 'skull';
+
 export interface Tag {
   id: string;
   name: string;
+  /** Which folder (e.g. Characters, Regions & Kingdoms, or custom DM folder) this tag belongs to */
+  folderId: string;
+  /** Semantic kind inherited from folder for icons/defaults */
   category: TagCategory;
   color: string;
   description: string;
@@ -25,13 +40,16 @@ export interface LoreFolder {
   id: string;
   name: string;
   color: string;
+  icon: FolderIconKind;
+  semanticKind: TagCategory;
   description?: string;
   /** Player assigned as the owner of this folder (managed by DM) */
   ownerPlayerId?: string;
   /** Who is allowed to rename this folder when in Player View / exported player files */
   renameAccess: FolderRenameAccess;
-  /** Whether players can see this folder or if it is DM-secret */
+  /** Whether players can see this folder (and its tags) or if it is DM-secret */
   visibility: 'public' | 'dm_secret';
+  isSystemMajor?: boolean;
 }
 
 export type PlayerAccessLevel =
@@ -133,13 +151,12 @@ export interface TimelineEvent {
   subtitle?: string;
   startDate: WorldDate;
   endDate?: WorldDate;
-  summary: string; // Public lore, or True DM history when visibility === 'myth'
-  mythSummary?: string; // Alternate player-facing myth/rumor shown in Player View when visibility === 'myth'
-  dmNotes?: string; // Private DM secrets & campaign hooks (always stripped in Player View & safe exports)
+  summary: string;
+  mythSummary?: string;
+  dmNotes?: string;
   visibility: EventVisibility;
   tagIds: string[];
-  folderId?: string; // Optional DM-managed folder assignment
-  parentEventId?: string; // Sub-branch link (e.g. Battle -> War of the Twin Crowns)
+  parentEventId?: string;
   locationNote?: string;
   /** Optional uploaded event illustration or scene image */
   imageUrl?: string;
@@ -162,9 +179,72 @@ export interface WorldProject {
 }
 
 export type ViewMode = 'chronicle' | 'swimlanes' | 'dossier' | 'map';
-export type SwimlaneGroupBy = 'region' | 'character' | 'faction';
 export type FilterMatchMode = 'AND' | 'OR';
 export type HandoutTheme = 'obsidian' | 'parchment' | 'starlight';
+
+export const DEFAULT_FOLDER_IDS: Record<TagCategory, string> = {
+  major: 'folder-major',
+  character: 'folder-character',
+  region: 'folder-region',
+  faction: 'folder-faction',
+  theme: 'folder-theme',
+};
+
+export function createDefaultTagFolders(): LoreFolder[] {
+  return [
+    {
+      id: DEFAULT_FOLDER_IDS.major,
+      name: 'Master World Scope',
+      color: '#d4a853',
+      icon: 'crown',
+      semanticKind: 'major',
+      description: 'World-defining eras, wars, treaties, and planetary milestones.',
+      renameAccess: 'dm_only',
+      visibility: 'public',
+      isSystemMajor: true,
+    },
+    {
+      id: DEFAULT_FOLDER_IDS.character,
+      name: 'Characters',
+      color: '#60a5fa',
+      icon: 'user',
+      semanticKind: 'character',
+      description: 'Track people across decades, battles, and story arcs.',
+      renameAccess: 'dm_only',
+      visibility: 'public',
+    },
+    {
+      id: DEFAULT_FOLDER_IDS.region,
+      name: 'Regions & Kingdoms',
+      color: '#f59e0b',
+      icon: 'map_pin',
+      semanticKind: 'region',
+      description: 'Countries, provinces, cities, and branching regional lore.',
+      renameAccess: 'dm_only',
+      visibility: 'public',
+    },
+    {
+      id: DEFAULT_FOLDER_IDS.faction,
+      name: 'Factions & Orders',
+      color: '#a78bfa',
+      icon: 'shield',
+      semanticKind: 'faction',
+      description: 'Regiments, guilds, cults, and noble houses.',
+      renameAccess: 'dm_only',
+      visibility: 'public',
+    },
+    {
+      id: DEFAULT_FOLDER_IDS.theme,
+      name: 'Wars, Arcs & Relics',
+      color: '#34d399',
+      icon: 'sparkles',
+      semanticKind: 'theme',
+      description: 'Conflicts, quests, artifacts, and thematic threads.',
+      renameAccess: 'dm_only',
+      visibility: 'public',
+    },
+  ];
+}
 
 export const PLAYER_ACCESS_META: Record<
   PlayerAccessLevel,
@@ -174,7 +254,7 @@ export const PLAYER_ACCESS_META: Record<
     label: 'Read-Only (Strict Lock)',
     shortLabel: 'Read-Only',
     description:
-      'Players can browse, filter, and explore the node map, but cannot edit events, tags, folders, or map nodes.',
+      'Players can browse, filter, and explore the node map, but cannot rename folders or edit anything.',
   },
   folder_rename: {
     label: 'Read-Only + Permitted Folder Naming',
@@ -186,7 +266,7 @@ export const PLAYER_ACCESS_META: Record<
     label: 'Owned Folder Contributor',
     shortLabel: 'Folder Owner Edit',
     description:
-      'Players can rename permitted folders AND add/edit public events inside folders assigned to them as owner.',
+      'Players can rename permitted folders AND create/edit tags inside folders assigned to them as owner.',
   },
 };
 

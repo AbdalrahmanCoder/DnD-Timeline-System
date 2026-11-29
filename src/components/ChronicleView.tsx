@@ -5,7 +5,6 @@ import {
   Clock,
   Crown,
   EyeOff,
-  Folder,
   GitBranch,
   HelpCircle,
   Layers,
@@ -57,10 +56,6 @@ export const ChronicleView: React.FC<ChronicleViewProps> = ({
 
   const tagMap = useMemo(() => new Map(world.tags.map((t) => [t.id, t])), [world.tags]);
   const eventMap = useMemo(() => new Map(world.events.map((e) => [e.id, e])), [world.events]);
-  const folderMap = useMemo(
-    () => new Map(world.folders.map((f) => [f.id, f])),
-    [world.folders]
-  );
   const majorTagIds = useMemo(
     () =>
       new Set(
@@ -286,23 +281,12 @@ export const ChronicleView: React.FC<ChronicleViewProps> = ({
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#8f9ab0]">
-                {ev.folderId && folderMap.get(ev.folderId) && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#192131] border border-[#29354d] text-[#c7d1e3]">
-                    <Folder
-                      className="w-3 h-3"
-                      style={{ color: folderMap.get(ev.folderId)!.color }}
-                    />
-                    {folderMap.get(ev.folderId)!.name}
-                  </span>
-                )}
-                {ev.locationNote && (
-                  <span className="inline-flex items-center gap-1">
-                    <MapPin className="w-3 h-3 text-[#7a869e]" />
-                    {ev.locationNote}
-                  </span>
-                )}
-              </div>
+              {ev.locationNote && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-[#8f9ab0]">
+                  <MapPin className="w-3 h-3 text-[#7a869e]" />
+                  {ev.locationNote}
+                </span>
+              )}
             </div>
 
             {/* Event Illustration / Uploaded Image */}

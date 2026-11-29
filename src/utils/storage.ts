@@ -1,33 +1,69 @@
-import type {
-  CampaignPlayer,
-  LoreFolder,
-  MapEdge,
-  MapNode,
-  Tag,
-  TimelineEvent,
-  WorldProject,
+import {
+  createDefaultTagFolders,
+  DEFAULT_FOLDER_IDS,
+  type CampaignPlayer,
+  type LoreFolder,
+  type MapEdge,
+  type MapNode,
+  type Tag,
+  type TimelineEvent,
+  type WorldProject,
 } from '../types';
 import { createDemoWorld } from '../data/demoWorld';
 
 const STORAGE_KEY = 'otto.chronicle.world.v1';
 
 /**
- * Ensures older saved worlds or `.otto.json` files missing newer fields
- * (players, folders, mapConfig) migrate seamlessly without breaking.
+ * Ensures older saved worlds or `.otto.json` files migrate seamlessly into the
+ * unified Tag Folder system without losing any custom tags, events, or worlds!
  */
 export function normalizeWorldProject(raw: Partial<WorldProject>): WorldProject {
   const demo = createDemoWorld();
   const isDemoId = raw.id === demo.id;
+
+  // Detect whether stored folders are already Tag Folders (have `semanticKind` & `icon`)
+  const rawFolders = Array.isArray(raw.folders) ? raw.folders : [];
+  const hasTagFolders =
+    rawFolders.length > 0 &&
+    rawFolders.every(
+      (f) => typeof f.semanticKind === 'string' && typeof f.icon === 'string'
+    );
+
+  const folders: LoreFolder[] = hasTagFolders
+    ? rawFolders
+    : isDemoId
+      ? demo.folders
+      : createDefaultTagFolders();
+
+  const folderIdSet = new Set(folders.map((f) => f.id));
+  const fallbackFolderForCategory = (cat: Tag['category']): string => {
+    const byId = DEFAULT_FOLDER_IDS[cat];
+    if (folderIdSet.has(byId)) return byId;
+    const byKind = folders.find((f) => f.semanticKind === cat);
+    if (byKind) return byKind.id;
+    return folders[0]?.id ?? DEFAULT_FOLDER_IDS.theme;
+  };
+
+  const tags: Tag[] = (Array.isArray(raw.tags) ? raw.tags : []).map((t) => {
+    const validFolderId =
+      t.folderId && folderIdSet.has(t.folderId)
+        ? t.folderId
+        : fallbackFolderForCategory(t.category ?? 'theme');
+    return {
+      ...t,
+      folderId: validFolderId,
+    };
+  });
 
   return {
     id: raw.id ?? `world-${Date.now()}`,
     name: raw.name ?? 'Untitled Realm',
     subtitle: raw.subtitle ?? '',
     calendar: raw.calendar ?? demo.calendar,
-    tags: Array.isArray(raw.tags) ? raw.tags : [],
+    tags,
     events: Array.isArray(raw.events) ? raw.events : [],
     players: Array.isArray(raw.players) ? raw.players : isDemoId ? demo.players : [],
-    folders: Array.isArray(raw.folders) ? raw.folders : isDemoId ? demo.folders : [],
+    folders,
     mapConfig:
       raw.mapConfig && Array.isArray(raw.mapConfig.nodes)
         ? {
@@ -78,9 +114,6 @@ export function isValidWorldProject(data: unknown): data is Partial<WorldProject
   );
 }
 
-/**
- * Merges an uploaded WorldProject into the current world without losing existing data.
- */
 export function mergeWorldProjects(
   current: WorldProject,
   rawIncoming: WorldProject
@@ -150,7 +183,10 @@ export function mergeWorldProjects(
     if (existing) {
       tagIdMap.set(incTag.id, existing.id);
     } else {
-      tags.push({ ...incTag });
+      tags.push({
+        ...incTag,
+        folderId: folderIdMap.get(incTag.folderId) ?? folders[0].id,
+      });
       tagIdMap.set(incTag.id, incTag.id);
       addedTags++;
     }
@@ -174,9 +210,6 @@ export function mergeWorldProjects(
     );
     events.push({
       ...incEv,
-      folderId: incEv.folderId
-        ? folderIdMap.get(incEv.folderId) ?? incEv.folderId
-        : undefined,
       startDate: {
         ...incEv.startDate,
         eraId: eraIdMap.get(incEv.startDate.eraId) ?? eras[0].id,
@@ -192,7 +225,6 @@ export function mergeWorldProjects(
     addedEvents++;
   }
 
-  // Merge map nodes & edges
   const existingNodeIds = new Set(current.mapConfig.nodes.map((n) => n.id));
   const nodes: MapNode[] = [...current.mapConfig.nodes];
   for (const incNode of incoming.mapConfig.nodes) {

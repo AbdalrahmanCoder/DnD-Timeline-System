@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   Eye,
   EyeOff,
-  Folder,
   Lock,
   Plus,
   Trash2,
@@ -14,13 +13,30 @@ import {
 import {
   PRESET_TAG_COLORS,
   type CampaignPlayer,
+  type FolderIconKind,
   type FolderRenameAccess,
   type LoreFolder,
+  type TagCategory,
 } from '../types';
+import { FolderIcon } from './TagPill';
+
+const ICON_CHOICES: Array<{ id: FolderIconKind; label: string; kind: TagCategory }> = [
+  { id: 'map_pin', label: 'Regions', kind: 'region' },
+  { id: 'user', label: 'Characters', kind: 'character' },
+  { id: 'shield', label: 'Factions', kind: 'faction' },
+  { id: 'sparkles', label: 'Arcs / Relics', kind: 'theme' },
+  { id: 'crown', label: 'Crown / Major', kind: 'major' },
+  { id: 'folder', label: 'Folder', kind: 'theme' },
+  { id: 'book', label: 'Lore / Codex', kind: 'theme' },
+  { id: 'compass', label: 'Atlas', kind: 'region' },
+  { id: 'flame', label: 'Wars / Magic', kind: 'theme' },
+  { id: 'skull', label: 'Threats', kind: 'faction' },
+];
 
 interface FolderModalProps {
   existingFolder?: LoreFolder | null;
   players: CampaignPlayer[];
+  canDelete?: boolean;
   onSaveFolder: (folder: LoreFolder) => void;
   onDeleteFolder?: (folderId: string) => void;
   onAddPlayer: (player: CampaignPlayer) => void;
@@ -31,6 +47,7 @@ interface FolderModalProps {
 export const FolderModal: React.FC<FolderModalProps> = ({
   existingFolder,
   players,
+  canDelete = true,
   onSaveFolder,
   onDeleteFolder,
   onAddPlayer,
@@ -40,6 +57,10 @@ export const FolderModal: React.FC<FolderModalProps> = ({
   const [name, setName] = useState(existingFolder?.name ?? '');
   const [description, setDescription] = useState(existingFolder?.description ?? '');
   const [color, setColor] = useState(existingFolder?.color ?? '#d4a853');
+  const [icon, setIcon] = useState<FolderIconKind>(existingFolder?.icon ?? 'folder');
+  const [semanticKind, setSemanticKind] = useState<TagCategory>(
+    existingFolder?.semanticKind ?? 'theme'
+  );
   const [ownerPlayerId, setOwnerPlayerId] = useState(existingFolder?.ownerPlayerId ?? '');
   const [renameAccess, setRenameAccess] = useState<FolderRenameAccess>(
     existingFolder?.renameAccess ?? 'dm_only'
@@ -48,7 +69,6 @@ export const FolderModal: React.FC<FolderModalProps> = ({
     existingFolder?.visibility ?? 'public'
   );
 
-  // Quick add player state
   const [showPlayerManager, setShowPlayerManager] = useState(false);
   const [newPlayerName, setNewPlayerName] = useState('');
   const [newPlayerRole, setNewPlayerRole] = useState('');
@@ -80,10 +100,13 @@ export const FolderModal: React.FC<FolderModalProps> = ({
         `folder-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       name: trimmed,
       color,
+      icon,
+      semanticKind: existingFolder?.isSystemMajor ? 'major' : semanticKind,
       description: description.trim() || undefined,
       ownerPlayerId: ownerPlayerId || undefined,
       renameAccess,
-      visibility,
+      visibility: existingFolder?.isSystemMajor ? 'public' : visibility,
+      isSystemMajor: existingFolder?.isSystemMajor,
     });
   };
 
@@ -92,9 +115,9 @@ export const FolderModal: React.FC<FolderModalProps> = ({
       <div className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl border border-[#2b354b] bg-[#131824] shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#222a3c]">
           <div className="flex items-center gap-2">
-            <Folder className="w-4 h-4 text-[#d4a853]" />
+            <FolderIcon icon={icon} className="w-4 h-4" style={{ color }} />
             <h2 className="font-display text-lg text-[#f5efe0]">
-              {existingFolder ? `Manage Folder — ${existingFolder.name}` : 'Create Lore Folder'}
+              {existingFolder ? `Folder Settings — ${existingFolder.name}` : 'Create New Tag Folder'}
             </h2>
           </div>
           <button
@@ -118,7 +141,7 @@ export const FolderModal: React.FC<FolderModalProps> = ({
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., Florentine Archives, Party Quest Log..."
+              placeholder="e.g., Regions & Kingdoms, Noble Houses, Deities..."
               className="w-full px-3 py-2 rounded-lg bg-[#0d111a] border border-[#2b3449] text-sm text-[#f3ede0] placeholder-[#5d687d] focus:outline-none focus:border-[#d4a853]"
             />
           </div>
@@ -132,12 +155,39 @@ export const FolderModal: React.FC<FolderModalProps> = ({
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="What events or campaign arcs belong in this folder?"
+              placeholder="What kind of tags belong inside this folder?"
               className="w-full px-3 py-1.5 rounded-lg bg-[#0d111a] border border-[#2b3449] text-xs text-[#f3ede0] placeholder-[#5d687d] focus:outline-none focus:border-[#d4a853]"
             />
           </div>
 
-          {/* Assign Folder Owner (Different Folders -> Different Player Owners!) */}
+          {/* Folder Icon Picker */}
+          <div>
+            <label className="block text-xs font-medium text-[#b8c1d4] mb-1.5">
+              Folder Icon
+            </label>
+            <div className="grid grid-cols-5 gap-1.5">
+              {ICON_CHOICES.map((choice) => (
+                <button
+                  key={choice.id}
+                  type="button"
+                  onClick={() => {
+                    setIcon(choice.id);
+                    if (!existingFolder) setSemanticKind(choice.kind);
+                  }}
+                  className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded-lg border text-[10px] transition-colors cursor-pointer ${
+                    icon === choice.id
+                      ? 'bg-[#d4a853]/20 border-[#d4a853] text-[#f8e6bd]'
+                      : 'bg-[#0e121b] border-[#252e42] text-[#95a1b8] hover:text-white'
+                  }`}
+                >
+                  <FolderIcon icon={choice.id} className="w-3.5 h-3.5" />
+                  <span className="truncate max-w-full">{choice.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Assign Folder Owner */}
           <div className="rounded-xl border border-[#242d40] bg-[#0e121b] p-3.5 space-y-3">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-[#d4a853] flex items-center gap-1.5">
@@ -226,7 +276,7 @@ export const FolderModal: React.FC<FolderModalProps> = ({
             )}
           </div>
 
-          {/* Player Naming / Rename Permission */}
+          {/* Player Naming Permission */}
           <div>
             <label className="block text-xs font-medium text-[#b8c1d4] mb-1.5">
               Folder Naming Access (Who Can Rename This Folder?)
@@ -280,37 +330,39 @@ export const FolderModal: React.FC<FolderModalProps> = ({
           </div>
 
           {/* Folder Visibility */}
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setVisibility('public')}
-              className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs cursor-pointer ${
-                visibility === 'public'
-                  ? 'bg-[#0d9488]/18 border-[#14b8a6]/60 text-[#99f6e4]'
-                  : 'bg-[#0e121b] border-[#252e42] text-[#98a3b8]'
-              }`}
-            >
-              <Eye className="w-3.5 h-3.5" />
-              Visible to Players
-            </button>
-            <button
-              type="button"
-              onClick={() => setVisibility('dm_secret')}
-              className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs cursor-pointer ${
-                visibility === 'dm_secret'
-                  ? 'bg-[#a855f7]/20 border-[#a855f7]/60 text-[#e9d5ff]'
-                  : 'bg-[#0e121b] border-[#252e42] text-[#98a3b8]'
-              }`}
-            >
-              <EyeOff className="w-3.5 h-3.5" />
-              DM Secret Folder
-            </button>
-          </div>
+          {!existingFolder?.isSystemMajor && (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setVisibility('public')}
+                className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs cursor-pointer ${
+                  visibility === 'public'
+                    ? 'bg-[#0d9488]/18 border-[#14b8a6]/60 text-[#99f6e4]'
+                    : 'bg-[#0e121b] border-[#252e42] text-[#98a3b8]'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                Visible to Players
+              </button>
+              <button
+                type="button"
+                onClick={() => setVisibility('dm_secret')}
+                className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs cursor-pointer ${
+                  visibility === 'dm_secret'
+                    ? 'bg-[#a855f7]/20 border-[#a855f7]/60 text-[#e9d5ff]'
+                    : 'bg-[#0e121b] border-[#252e42] text-[#98a3b8]'
+                }`}
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                DM Secret Folder
+              </button>
+            </div>
+          )}
 
           {/* Color Accent */}
           <div>
             <label className="block text-xs font-medium text-[#b8c1d4] mb-1.5">
-              Folder Color
+              Folder Color Accent
             </label>
             <div className="flex flex-wrap items-center gap-2">
               {PRESET_TAG_COLORS.map((c) => (
@@ -330,7 +382,10 @@ export const FolderModal: React.FC<FolderModalProps> = ({
           </div>
 
           <div className="flex items-center justify-between pt-2 border-t border-[#222a3c]">
-            {existingFolder && onDeleteFolder ? (
+            {existingFolder &&
+            onDeleteFolder &&
+            canDelete &&
+            !existingFolder.isSystemMajor ? (
               <button
                 type="button"
                 onClick={() => onDeleteFolder(existingFolder.id)}

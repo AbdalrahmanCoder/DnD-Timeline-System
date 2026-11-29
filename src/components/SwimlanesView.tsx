@@ -5,14 +5,11 @@ import {
   GitFork,
   HelpCircle,
   Link2,
-  MapPin,
   Route,
-  Shield,
-  User,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { SwimlaneGroupBy, Tag, TimelineEvent, WorldProject } from '../types';
+import type { Tag, TimelineEvent, WorldProject } from '../types';
 import {
   formatDateRange,
   formatTimeGap,
@@ -20,6 +17,8 @@ import {
   getEraById,
   toEpochTick,
 } from '../utils/calendar';
+import { getVisibleTags } from '../utils/filtering';
+import { FolderIcon } from './TagPill';
 
 interface SwimlanesViewProps {
   world: WorldProject;
@@ -43,7 +42,24 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
   onSelectEvent,
   onFocusTagStory,
 }) => {
-  const [groupBy, setGroupBy] = useState<SwimlaneGroupBy>('region');
+  const trackFolders = useMemo(
+    () =>
+      world.folders.filter(
+        (f) => !f.isSystemMajor && !(isPlayerView && f.visibility === 'dm_secret')
+      ),
+    [world.folders, isPlayerView]
+  );
+
+  const defaultFolderId =
+    trackFolders.find((f) => f.semanticKind === 'region')?.id ??
+    trackFolders[0]?.id ??
+    '';
+
+  const [selectedFolderId, setSelectedFolderId] = useState<string>(defaultFolderId);
+  const activeFolderId = trackFolders.some((f) => f.id === selectedFolderId)
+    ? selectedFolderId
+    : defaultFolderId;
+
   const [pinMajorLane, setPinMajorLane] = useState(true);
   const [compact, setCompact] = useState(false);
   const [hoveredEventId, setHoveredEventId] = useState<string | null>(null);
@@ -139,12 +155,12 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
     return map;
   }, [events, columns, world.calendar]);
 
-  // Build swimlane rows
+  // Build swimlane rows for the selected folder
   const { lanes, hiddenLaneCount } = useMemo(() => {
-    const rawTags = world.tags.filter((t) => t.category === groupBy);
+    const visibleTags = getVisibleTags(world, isPlayerView);
+    const rawTags = visibleTags.filter((t) => t.folderId === activeFolderId);
     const idSet = new Set(rawTags.map((t) => t.id));
 
-    // Order hierarchically if parent is in the same category
     const roots = rawTags
       .filter((r) => !r.parentTagId || !idSet.has(r.parentTagId))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -178,7 +194,7 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
       lanes: hideEmptyLanes ? active : mapped,
       hiddenLaneCount: mapped.length - active.length,
     };
-  }, [world.tags, groupBy, events, hideEmptyLanes]);
+  }, [world, isPlayerView, activeFolderId, events, hideEmptyLanes]);
 
   const majorEventIds = useMemo(() => {
     const ids = new Set<string>();
@@ -391,28 +407,26 @@ export const SwimlanesView: React.FC<SwimlanesViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#232c40] bg-[#121722] px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[11px] uppercase tracking-wider font-semibold text-[#8c97ad] mr-1">
-            Parallel Tracks By:
+            Parallel Tracks Folder:
           </span>
-          <div className="inline-flex rounded-lg bg-[#0b0f17] p-0.5 border border-[#242d40]">
-            {(
-              [
-                { id: 'region', label: 'Regions & Nations', icon: MapPin },
-                { id: 'character', label: 'Characters', icon: User },
-                { id: 'faction', label: 'Factions', icon: Shield },
-              ] as const
-            ).map(({ id, label, icon: Icon }) => (
+          <div className="inline-flex flex-wrap rounded-lg bg-[#0b0f17] p-0.5 border border-[#242d40]">
+            {trackFolders.map((folder) => (
               <button
-                key={id}
+                key={folder.id}
                 type="button"
-                onClick={() => setGroupBy(id)}
+                onClick={() => setSelectedFolderId(folder.id)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                  groupBy === id
+                  activeFolderId === folder.id
                     ? 'bg-[#d4a853]/22 text-[#f8e5b8]'
                     : 'text-[#8c97ad] hover:text-[#e8e3d5]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
-                {label}
+                <FolderIcon
+                  icon={folder.icon}
+                  className="w-3.5 h-3.5"
+                  style={{ color: folder.color }}
+                />
+                {folder.name}
               </button>
             ))}
           </div>
